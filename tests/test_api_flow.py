@@ -177,22 +177,29 @@ def test_sletning_fjerner_produktet_overalt_og_spores_paa_dashboardet(client):
     incomplete_id = client.post("/products", json={**COMPLETE, "sku": "1000002", "customs_code": None}).json()["product_id"]
     # Forudsætninger: data ligger i AX og der er en anmodning
     assert "1000001" in client.get("/legacy/ax").json()
+    # Der er én leverandøranmodning (for produktet uden toldkode)
     assert len(client.get("/supplier-collaboration/requests").json()) == 1
     # Slet begge
     assert _delete(client, complete_id).status_code == 200
+    # Slet også det ufuldstændige produkt (med en anden årsag)
     assert _delete(client, incomplete_id, reason="Forkert leverandør").status_code == 200
     # Produkterne findes ikke længere
     assert client.get(f"/products/{complete_id}").status_code == 404
+    # Produktlisten er tom
     assert client.get("/products").json() == []
     # Fjernet fra AX og Product Tool (via ProductDataDeleted-policyen)
     assert "1000001" not in client.get("/legacy/ax").json()
+    # Og fra Product Tool
     assert "1000001" not in client.get("/legacy/product-tool").json()
     # Leverandøranmodningen er fjernet af Supplier Collaboration
     assert client.get("/supplier-collaboration/requests").json() == []
     # Dashboardet viser hvem der slettede hvad og hvorfor (nyeste først)
     dashboard = client.get("/dashboard").json()
+    # Listen over slettede produkter
     deleted = dashboard["recently_deleted"]
+    # Begge produkter står der, nyeste først
     assert [d["sku"] for d in deleted] == ["1000002", "1000001"]
+    # Hvem og hvorfor er gemt
     assert deleted[0]["deleted_by"] == "anna.pc" and deleted[0]["reason"] == "Forkert leverandør"
     # Ingen events hænger i outboxen
     assert dashboard["outbox_pending_events"] == 0
@@ -204,6 +211,7 @@ def test_sletning_kraever_aarsag_og_respekterer_deadline(client):
     """Uden årsag: 422. Efter deadline uden rettigheder: 403. Ukendt produkt: 404."""
     # Produkt med deadline i går
     body = {**COMPLETE, "edit_deadline": (utcnow() - timedelta(days=1)).isoformat()}
+    # Registrér produktet
     product_id = client.post("/products", json=body).json()["product_id"]
     # Uden årsag
     assert _delete(client, product_id, reason="").status_code == 422
@@ -221,18 +229,23 @@ def test_sletning_proeves_igen_naar_product_tool_er_nede(client):
     product_id = client.post("/products", json=COMPLETE).json()["product_id"]
     # Product Tool går ned
     container = client.app.state.container
+    # Product Tool fejler nu hver gang
     container.product_tool.failure_rate = 1.0
     # Slet: selve sletningen lykkes, men oprydningen i Product Tool fejler
     assert _delete(client, product_id).status_code == 200
+    # AX er ryddet op
     assert "1000001" not in client.get("/legacy/ax").json()
+    # Men artiklen ligger stadig i Product Tool
     assert "1000001" in client.get("/legacy/product-tool").json()
     # Eventet venter i outboxen på et nyt forsøg
     assert client.get("/dashboard").json()["outbox_pending_events"] == 1
     # Product Tool kommer op igen, og relay'en prøver igen
     container.product_tool.failure_rate = 0.0
+    # Kør outbox-relay'en manuelt
     client.post("/outbox/relay")
     # Nu er artiklen væk, og outboxen er tom
     assert "1000001" not in client.get("/legacy/product-tool").json()
+    # Outboxen er tom
     assert client.get("/dashboard").json()["outbox_pending_events"] == 0
 
 

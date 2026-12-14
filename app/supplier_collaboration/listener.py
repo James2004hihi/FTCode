@@ -1,10 +1,9 @@
-"""Supplier Collaboration - STUB (ikke fuldt implementeret i MVP'en).
+"""Supplier Collaboration - leverandøranmodninger (en forenklet udgave).
 
-Jf. afsnit 3: Supplier Collaboration indgår i target-designet, men MVP'en
-afgrænses til PIM. Modulet modtager dog allerede PIM's 'ValidationFailed'
-via outboxen og registrerer en "informationsanmodning" til leverandøren.
-I den fulde løsning ville InformationRequest-aggregatet (figur 19) her
-sende en e-mail, sætte en deadline og automatisk rykke leverandøren.
+Modulet modtager PIM's 'ValidationFailed' via outboxen og registrerer en
+"informationsanmodning" til leverandøren. Når et produkt slettes, fjernes
+anmodningerne om det igen. En fuld udgave ville også sende en e-mail,
+sætte en deadline og automatisk rykke leverandøren.
 
 Modulet har sin EGEN tabel (præfiks 'sc_') og kender kun produktets id -
 ikke PIM's interne model. Det er hele pointen med bounded contexts.
@@ -55,6 +54,7 @@ class InformationRequestRow(Base):
 class SupplierCollaborationListener:
     """Lytter på PIM's events og opretter informationsanmodninger."""
 
+    # Opretter lytteren med adgang til databasen
     def __init__(self, session_factory: sessionmaker) -> None:
         # Gem sessionfabrikken
         self._session_factory = session_factory
@@ -98,7 +98,7 @@ class SupplierCollaborationListener:
                 session.rollback()
                 # Stop
                 return
-        # Her ville den rigtige løsning sende en e-mail via EmailPort (figur 19)
+        # Her ville en fuld udgave sende en e-mail til leverandøren
         logger.info("[Supplier Collaboration] Anmodning til leverandør %s om %s for SKU %s", payload["supplier_id"], payload["missing_fields"], payload["sku"])
 
     def on_product_deleted(self, event_id: str, payload: dict) -> None:

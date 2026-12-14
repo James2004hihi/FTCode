@@ -1,8 +1,8 @@
-"""Product - aggregate root i Product Information Management (figur 18).
+"""Product - aggregate root i Product Information Management (produktet og dets regler).
 
 Product er den ENESTE indgang til at registrere, validere, ændre, slette og
 synkronisere produktdata. Alle forretningsregler håndhæves her, så de
-ikke kan omgås (Khononov, 2022). Filen kender intet til database, API
+ikke kan omgås. Filen kender intet til database, API
 eller AX/Product Tool - derfor kan den testes helt isoleret.
 """
 
@@ -249,7 +249,7 @@ class Product:
         now: datetime,
         has_extended_rights: bool = False,
     ) -> None:
-        """Ændrer ét felt og registrerer bruger, tidspunkt og årsag (sporbarhed, Bilag B)."""
+        """Ændrer ét felt og registrerer bruger, tidspunkt og årsag (sporbarhed)."""
         # Feltet skal være et af dem, der må ændres
         if field not in EDITABLE_FIELDS:
             # Kast fejl med listen over tilladte felter
@@ -258,7 +258,7 @@ class Product:
         if not reason or not reason.strip():
             # Kast fejl
             raise InvalidChange("Der skal angives en årsag til ændringen")
-        # Efter deadline kræves udvidede rettigheder (i dag skal IT eller en leder låse op, Bilag B)
+        # Efter deadline kræves udvidede rettigheder (fx IT eller en leder)
         if now > self.edit_deadline and not has_extended_rights:
             # Kast fejl
             raise EditDeadlinePassed(

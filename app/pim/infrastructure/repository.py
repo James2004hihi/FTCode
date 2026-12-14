@@ -13,7 +13,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.pim.application.ports import ProductRepository, UnitOfWork
 # Domæneklasser
 from app.pim.domain.entities import ChangeLogEntry
+# Produktet (aggregatet) og dets valideringsstatus
 from app.pim.domain.product import Product, ValidationStatus
+# Små værdiobjekter: stykliste-linje, SKU og synkroniseringsstatus
 from app.pim.domain.value_objects import BomLine, Sku, SyncState, SyncStatus, SyncSystem
 # Tabelklasser
 from app.pim.infrastructure.orm import BomLineRow, ChangeLogEntryRow, ProductRow, SyncStatusRow
@@ -29,6 +31,7 @@ MODULE_NAME = "pim"
 class SqlProductRepository(ProductRepository):
     """Gemmer og henter Product-aggregater med SQLAlchemy."""
 
+    # Opretter repository'et med den databasesession, det skal bruge
     def __init__(self, session: Session) -> None:
         # Gem sessionen (den deles med UnitOfWork, så alt sker i én transaktion)
         self._session = session
@@ -224,6 +227,7 @@ class SqlProductRepository(ProductRepository):
 class SqlUnitOfWork(UnitOfWork):
     """Én databasetransaktion. Produkt og outbox-events gemmes sammen ved commit()."""
 
+    # Opretter UnitOfWork med en fabrik, der kan åbne nye databasesessioner
     def __init__(self, session_factory: sessionmaker) -> None:
         # Gem fabrikken
         self._session_factory = session_factory

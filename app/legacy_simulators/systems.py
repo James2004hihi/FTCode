@@ -1,13 +1,13 @@
 """Simulerede legacy-systemer: AX ERP og Product Tool.
 
 VIGTIGT: Disse klasser er IKKE en del af vores løsning. De forestiller de
-eksisterende systemer hos Flying Tiger, som vi ikke har adgang til i MVP'en
-(syntetiske data, jf. afsnit 4.1). De har bevidst HVER DERES datamodel med
+eksisterende systemer i virksomheden, som programmet ikke har adgang til
+(de bruger opdigtede data). De har bevidst HVER DERES datamodel med
 andre feltnavne end vores - netop derfor har vi brug for et anti-corruption
 layer (app/pim/infrastructure/legacy_adapters.py), der oversætter.
 """
 
-# random bruges til at simulere at Product Tool fejler en gang imellem (Bilag B: "freezes")
+# random bruges til at simulere at Product Tool fejler ("fryser") en gang imellem
 import random
 # threading.Lock sikrer at to tråde ikke skriver samtidig
 import threading
@@ -32,6 +32,7 @@ class ProductToolTimeout(Exception):
 class AxErpSimulator:
     """Forestiller AX ERP. Gemmer varer med AX's feltnavne (ItemId, ItemName, ...)."""
 
+    # Opretter et tomt AX, der kører normalt
     def __init__(self) -> None:
         # Varer gemt i hukommelsen: nøgle = ItemId
         self.items: dict[str, dict] = {}
@@ -71,9 +72,10 @@ class ProductToolSimulator:
     """Forestiller Product Tool. Bruger andre feltnavne (article_number, title, ...).
 
     Kan konfigureres til at være langsomt og fejle tilfældigt, så vi kan
-    demonstrere fejlhåndtering og genforsøg (Bilag B og D).
+    vise fejlhåndtering og genforsøg.
     """
 
+    # Opretter et tomt Product Tool med den ønskede fejlrate og forsinkelse
     def __init__(self, failure_rate: float = 0.0, latency_seconds: float = 0.0) -> None:
         # Artikler gemt i hukommelsen: nøgle = article_number
         self.articles: dict[str, dict] = {}

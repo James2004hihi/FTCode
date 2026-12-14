@@ -1,4 +1,4 @@
-"""Application services (handlers) - de grå kasser i figur 18.
+"""Application services (handlers) - de udfører handlingerne trin for trin.
 
 En handler modtager en command, henter aggregatet gennem en port, lader
 aggregatet håndhæve forretningsreglerne og gemmer resultatet. Handlers
@@ -47,6 +47,7 @@ def _load(uow: UnitOfWork, product_id: str) -> Product:
 class RegisterProductDataHandler:
     """Håndterer commandet 'Register Product Data'."""
 
+    # Opretter handleren; den får en fabrik, der kan åbne nye databasetransaktioner
     def __init__(self, uow_factory: UnitOfWorkFactory) -> None:
         # Gem fabrikken til at lave nye transaktioner
         self._uow_factory = uow_factory
@@ -97,6 +98,7 @@ class RegisterProductDataHandler:
 class ValidateProductDataHandler:
     """Håndterer commandet 'Validate Product Data'."""
 
+    # Opretter handleren; den får en fabrik, der kan åbne nye databasetransaktioner
     def __init__(self, uow_factory: UnitOfWorkFactory) -> None:
         # Gem fabrikken
         self._uow_factory = uow_factory
@@ -133,6 +135,7 @@ class ValidateProductDataHandler:
 class ChangeProductDataHandler:
     """Håndterer commandet 'Change Product Data'."""
 
+    # Opretter handleren; den får en fabrik, der kan åbne nye databasetransaktioner
     def __init__(self, uow_factory: UnitOfWorkFactory) -> None:
         # Gem fabrikken
         self._uow_factory = uow_factory
@@ -169,6 +172,7 @@ class ChangeProductDataHandler:
 class DeleteProductDataHandler:
     """Håndterer commandet 'Delete Product Data': sletter et produkt, der er registreret ved en fejl."""
 
+    # Opretter handleren; den får en fabrik, der kan åbne nye databasetransaktioner
     def __init__(self, uow_factory: UnitOfWorkFactory) -> None:
         # Gem fabrikken
         self._uow_factory = uow_factory
@@ -204,6 +208,7 @@ class SyncProductDataHandler:
     # Efter så mange fejl i træk stopper de automatiske genforsøg
     MAX_SYNC_ATTEMPTS = 3
 
+    # Opretter handleren med transaktionsfabrikken og forbindelserne (porte) til AX og Product Tool
     def __init__(self, uow_factory: UnitOfWorkFactory, ports: list[LegacySystemPort]) -> None:
         # Gem fabrikken
         self._uow_factory = uow_factory

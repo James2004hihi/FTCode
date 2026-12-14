@@ -74,6 +74,7 @@ def product_to_dict(product: Product) -> dict:
 class ProductQueries:
     """Læse-forespørgsler på produkter."""
 
+    # Opretter forespørgslerne med adgang til databasen
     def __init__(self, uow_factory: Callable[[], UnitOfWork], session_factory: sessionmaker) -> None:
         # Gem fabrikken til transaktioner
         self._uow_factory = uow_factory

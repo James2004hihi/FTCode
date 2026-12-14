@@ -1,8 +1,8 @@
-"""Value objects i Product Information Management (figur 18).
+"""Value objects i Product Information Management (små, uforanderlige byggesten).
 
 Et value object er defineret alene af sine værdier og kan ikke ændres.
 To BOM-linjer med samme materiale, mængde og enhed er fx ens.
-Skal en værdi ændres, laves et NYT objekt i stedet (Khononov, 2022).
+Skal en værdi ændres, laves et NYT objekt i stedet.
 """
 
 # re bruges til regulære udtryk (mønstergenkendelse i tekst)
@@ -17,7 +17,7 @@ from enum import Enum
 # Fejltyper fra domænet
 from app.pim.domain.errors import InvalidBomLine, InvalidSku
 
-# En SKU er præcis 7 cifre (antagelse i MVP'en - kan tilpasses Flying Tigers rigtige format)
+# En SKU er præcis 7 cifre (kan tilpasses, hvis det rigtige format er anderledes)
 SKU_PATTERN = re.compile(r"^\d{7}$")
 
 # De enheder en BOM-linje må bruge
@@ -108,7 +108,7 @@ class SyncStatus:
     """Synkroniseringsstatus for ét system (AX eller Product Tool).
 
     Statussen ændres aldrig - succeeded() og failed() returnerer en NY status,
-    som erstatter den gamle (jf. rapportens afsnit 4.2).
+    som erstatter den gamle.
     """
 
     # Hvilket system statussen gælder for

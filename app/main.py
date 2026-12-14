@@ -54,7 +54,7 @@ async def lifespan(app: FastAPI):
 # Opret FastAPI-applikationen
 app = FastAPI(
     # Titel i dokumentationen
-    title="Flying Tiger - Product Information Management (MVP)",
+    title="Product Information Management",
     # Beskrivelse
     description="Registrér produktdata ét sted, validér automatisk og synkronisér til AX ERP og Product Tool.",
     # Version

@@ -1,4 +1,4 @@
-"""Anti-corruption layer (ACL) mod AX ERP og Product Tool (figur 15).
+"""Anti-corruption layer (ACL) mod AX ERP og Product Tool: oversætter mellem systemerne.
 
 Adapterne implementerer portene AxPort og ProductToolPort. De:
   1. oversætter VORES Product-model til legacy-systemets datamodel,
@@ -6,7 +6,7 @@ Adapterne implementerer portene AxPort og ProductToolPort. De:
   3. oversætter systemets fejl til VORES fejltype (LegacySystemError).
 
 Ændrer AX eller Product Tool sig, er det kun denne fil, der skal rettes -
-domænemodellen påvirkes ikke (Khononov, 2022).
+domænemodellen påvirkes ikke.
 """
 
 # Porte og fejltypen fra applikationslaget
@@ -25,6 +25,7 @@ from app.legacy_simulators.systems import (
 class AxAdapter(AxPort):
     """Adapter der sender produktdata til AX ERP."""
 
+    # Opretter adapteren med forbindelsen til AX
     def __init__(self, ax: AxErpSimulator) -> None:
         # Gem forbindelsen til AX (i virkeligheden fx en HTTP-klient)
         self._ax = ax
@@ -76,6 +77,7 @@ class AxAdapter(AxPort):
 class ProductToolAdapter(ProductToolPort):
     """Adapter der sender produktdata til Product Tool."""
 
+    # Opretter adapteren med forbindelsen til Product Tool
     def __init__(self, product_tool: ProductToolSimulator) -> None:
         # Gem forbindelsen til Product Tool
         self._pt = product_tool

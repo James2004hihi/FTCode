@@ -14,7 +14,7 @@ services:
       - .env.local
     # Øvrige miljøvariabler
     environment:
-      # Lad Product Tool fejle 20 % af gangene, så genforsøg kan ses i demoen (Bilag B: "freezes")
+      # Lad Product Tool fejle 20 % af gangene (som når det rigtige system "fryser"), så man kan se genforsøgene
       PRODUCT_TOOL_FAILURE_RATE: "0.2"
-      # Gør Product Tool lidt langsomt (Bilag B: "very slow to load")
+      # Gør Product Tool lidt langsomt, ligesom det rigtige system
       PRODUCT_TOOL_LATENCY_SECONDS: "0.3"

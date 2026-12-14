@@ -1,4 +1,4 @@
-"""Outbox-mønsteret (Khononov, 2022).
+"""Outbox-mønsteret: events gemmes sikkert, før de sendes videre.
 
 Problemet: Hvis vi gemmer et produkt og bagefter sender et event, kan
 applikationen gå ned midt imellem - så er eventet tabt.
@@ -111,6 +111,7 @@ class EventBus:
     udskiftes med fx RabbitMQ eller Kafka uden at ændre modulerne.
     """
 
+    # Opretter en tom event-bus uden tilmeldte modtagere
     def __init__(self) -> None:
         # Nøgle: eventtype, værdi: liste af funktioner der skal kaldes
         self._subscribers: dict[str, list[Subscriber]] = defaultdict(list)
@@ -134,6 +135,7 @@ class OutboxRelay:
     # Efter så mange mislykkede forsøg opgives et event (det logges som fejl)
     MAX_ATTEMPTS = 5
 
+    # Opretter relay'en med adgang til databasen og bussen, som events sendes ud på
     def __init__(self, session_factory: sessionmaker, bus: EventBus) -> None:
         # Gem fabrikken så vi kan åbne nye sessioner
         self._session_factory = session_factory

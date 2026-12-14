@@ -2,7 +2,7 @@
 
 En domain service indeholder forretningslogik, der ikke naturligt hører til
 ét aggregat. Den er tilstandsløs: den gemmer intet selv, men afgør kun en
-regel ud fra det, den får ind (Khononov, 2022).
+regel ud fra det, den får ind.
 """
 
 # Iterable er typen for "noget man kan løbe igennem" (liste, mængde osv.)
@@ -27,9 +27,9 @@ class SkuUniquenessService:
 class ValidationRiskService:
     """Vurderer risikoen for at et produkt fejler i validering/synkronisering.
 
-    I target-designet (figur 18) er dette tænkt som en ML-model trænet på
-    historiske data om leverandører og forsinkelser. I MVP'en er det en
-    simpel regelbaseret pladsholder, så dashboardet kan vise et risikotal.
+    På sigt kan det være en ML-model trænet på historiske data om
+    leverandører og forsinkelser. Her er det simple regler, så dashboardet
+    kan vise et risikotal.
     """
 
     @staticmethod

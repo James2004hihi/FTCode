@@ -1,455 +1,278 @@
-# Flying Tiger – Product Information Management (MVP)
+# PIM – et system til produktdata
 
-Prototype til 6. semestereksamen (ØKIT, gruppe 3). MVP'en implementerer bounded contexten
-**Product Information Management (PIM)** fra rapportens afsnit 3–4.
+## Hvad gør programmet?
 
-**Problemet (Bilag A–C):** Produktkoordinatorerne indtaster de samme produktdata i både AX ERP og Product Tool.
-Det giver dobbeltarbejde og tastefejl, og ingen kan se, hvem der har ændret hvad.
+Programmet er et fælles sted, hvor man registrerer oplysninger om produkter: navn, leverandør,
+oprindelsesland, toldkode og hvilke materialer produktet består af (styklisten).
 
-**Løsningen:**
+Når et produkt er registreret, gør programmet resten selv:
 
-1. Produktdata registreres **ét sted**.
-2. Data **valideres automatisk** efter faste forretningsregler.
-3. Validerede data **synkroniseres automatisk** til AX og Product Tool.
-4. Hver ændring **logges** med bruger, tidspunkt og årsag.
-5. Mangler der information, får **Supplier Collaboration** besked, så leverandøren kan rykkes.
+1. **Tjekker oplysningerne.** Mangler der fx en toldkode, bliver produktet markeret som "Mangler information".
+2. **Sender produktet videre** til de to andre systemer, **AX** og **Product Tool**, så ingen skal taste det
+   ind flere gange.
+3. **Giver leverandøren besked**, hvis der mangler noget.
+4. **Husker alle ændringer:** hvem der har rettet hvad, hvornår og hvorfor.
 
----
-
-## Indhold
-
-1. [Kom i gang](#1-kom-i-gang)
-2. [Hvad sker der, når man registrerer et produkt?](#2-hvad-sker-der-når-man-registrerer-et-produkt)
-3. [Mappestruktur – hvor ligger hvad?](#3-mappestruktur--hvor-ligger-hvad)
-4. [Arkitektur](#4-arkitektur)
-5. [Fra rapport til kode (mapping-tabel)](#5-fra-rapport-til-kode-mapping-tabel)
-6. [API-endpoints](#6-api-endpoints)
-7. [Forretningsregler](#7-forretningsregler)
-8. [Datamodel](#8-datamodel)
-9. [Test, CI og drift](#9-test-ci-og-drift)
-10. [Afgrænsning – hvad er ikke med?](#10-afgrænsning--hvad-er-ikke-med)
+AX og Product Tool er i dette program **simulerede**. Det er små "falske" udgaver, der kun findes, mens
+programmet kører. Deres indhold forsvinder, når programmet genstartes.
 
 ---
 
-## 1. Kom i gang
+## Sådan starter du programmet
 
-### Databasen ligger i Neon
+### Før du starter første gang
 
-Løsningen bruger én fælles PostgreSQL-database i skyen hos [Neon](https://neon.tech) (gratis). Der er
-ingen lokal database. Projektet hedder `ft-code-project` og kan ses i
-[Neon-konsollen](https://console.neon.tech/app/projects/square-recipe-76433344/), hvor man også kan se
-tabellerne direkte i browseren.
+Du skal have:
 
-Forbindelsesoplysningerne ligger i filen `.env.local` i projektmappen (`DATABASE_URL` m.fl.). Både Docker
-og Python læser den automatisk. Filen indeholder adgangskoden, så den må ikke lægges på GitHub eller sendes
-rundt i chats. Mangler du filen, så bed om at blive inviteret til Neon-organisationen, og kør derefter i
-projektmappen:
+- **Docker Desktop** installeret og startet ([docker.com](https://www.docker.com/products/docker-desktop/)).
+- Filen **`.env.local`** i projektmappen. Den indeholder adgangen til databasen (se
+  [Databasen](#databasen) nedenfor). Mangler du filen, så spørg en fra gruppen.
+
+### Start
+
+Åbn en terminal i projektmappen og skriv:
+
+```bash
+docker compose up -d --build
+```
+
+Åbn derefter **http://localhost:8000** i din browser.
+
+### Stop
+
+```bash
+docker compose stop
+```
+
+Programmet starter automatisk igen, næste gang Docker Desktop starter. Data går ikke tabt, når programmet
+stoppes.
+
+---
+
+## Hjemmesiden
+
+| Fane | Hvad kan man der? |
+|------|-------------------|
+| **Dashboard** | Overblik: hvor mange produkter der er, hvor mange der mangler information, hvad der er gået galt, og hvilke produkter der er slettet. |
+| **Produkter** | Liste over alle produkter. Klik på et produkt for at se detaljer, rette oplysninger eller slette det. |
+| **Registrér produkt** | Formular til et nyt produkt. Kun SKU (varenummer, 7 cifre) og leverandør skal udfyldes. |
+| **Leverandøranmodninger** | Produkter, hvor leverandøren skal sende manglende oplysninger. Laves automatisk. |
+| **AX & Product Tool** | Viser, hvad der er sendt til de to andre systemer, og hvordan oplysningerne ser ud dér. |
+
+Øverst til højre skriver du dit **brugernavn**. Det bliver gemt sammen med alt, du registrerer, retter
+eller sletter.
+
+**Tip:** Siden **http://localhost:8000/docs** viser alle programmets funktioner og lader dig afprøve dem
+direkte (knappen "Try it out").
+
+---
+
+## Hvad sker der, når man registrerer et produkt?
+
+```
+ Du udfylder formularen
+          │
+          ▼
+ 1. Produktet gemmes i databasen
+          │
+          ▼
+ 2. Programmet tjekker oplysningerne
+          │
+          ├── Alt er i orden ──────► 3. Sendes til AX og Product Tool
+          │                              (fejler det, prøver programmet igen op til 3 gange)
+          │
+          └── Noget mangler ───────► 3. Leverandøren får en anmodning om de manglende oplysninger
+```
+
+Trin 2 og 3 sker af sig selv lige efter trin 1. Det tager under et sekund.
+
+**Hvordan ved programmet, at det skal gå videre til næste trin?**
+Hver gang noget sker, skriver programmet en lille besked (et **event**) i en slags "udbakke" i databasen,
+fx "Produktet er registreret" eller "Oplysningerne er i orden". En del af programmet, der kaldes
+**relay'en**, tømmer udbakken og giver beskederne videre til de dele af programmet, der skal reagere.
+Fordi beskederne ligger i databasen, går de ikke tabt, selvom programmet går ned undervejs.
+
+### Rette et produkt
+
+Klik på produktet, vælg hvilket felt du vil rette, skriv den nye værdi og en **årsag**. Programmet tjekker
+oplysningerne igen og sender dem videre igen. Rettelsen kan ses i **ændringsloggen** nederst i panelet.
+
+### Slette et produkt
+
+Er et produkt registreret ved en fejl, kan det slettes: klik på produktet → **Slet produkt** → skriv en
+årsag → bekræft. Produktet fjernes også fra AX og Product Tool, og eventuelle leverandøranmodninger om det
+slettes. Hvem der slettede hvad og hvorfor kan ses på dashboardet under **Senest slettede produkter**.
+
+### Regler programmet håndhæver
+
+| Regel | Hvad sker der, hvis den brydes? |
+|-------|-------------------------------|
+| SKU skal være præcis 7 cifre | Produktet bliver ikke gemt |
+| Samme SKU må kun findes én gang | Produktet bliver ikke gemt |
+| Et komplet produkt har navn, landekode (2 bogstaver), toldkode (6-10 cifre) og mindst ét materiale | Produktet markeres "Mangler information", og leverandøren får besked |
+| Kun komplette produkter sendes til AX og Product Tool | Produktet bliver ikke sendt |
+| Rettelser og sletninger kræver en årsag | Handlingen afvises |
+| Efter **redigeringsdeadline** (30 dage efter registrering) kræver rettelser og sletninger "udvidede rettigheder" | Handlingen afvises, medmindre feltet "udvidede rettigheder" er sat |
+| Materialer skal have en mængde over 0 og en gyldig enhed (g, kg, pcs, m, cm, ml, l) | Produktet bliver ikke gemt |
+| SKU kan ikke rettes | Handlingen afvises |
+
+---
+
+## Databasen
+
+Alle data ligger i én fælles database i skyen hos **Neon** (en gratis udbyder af PostgreSQL-databaser).
+Alle i gruppen arbejder derfor på de samme data.
+
+- Databasen kan ses i browseren i
+  [Neon-konsollen](https://console.neon.tech/app/projects/square-recipe-76433344/) under **Tables**.
+- Adgangen ligger i filen **`.env.local`**. Den indeholder adgangskoden, så den må **ikke** deles uden for
+  gruppen eller lægges på GitHub.
+
+**Mangler du `.env.local`?** Bliv inviteret til Neon-organisationen, installér Neons program (`neon`), og
+skriv i projektmappen:
 
 ```bash
 neon login
 neon init -y --agent claude-code --org-id org-orange-wildflower-02464048 --project-id square-recipe-76433344 --no-config
 ```
 
-`neon init` skriver `.env.local` og `.neon` (koblingen til projektet). `--no-config` springer Neons
-JavaScript-opsætning (`neon.ts`) over, fordi løsningen er skrevet i Python. Neon CLI installeres med
-`npm i -g neon@latest` eller hentes som fil, se [Neons vejledning](https://neon.com/docs/cli/install).
+**Se databasen i VS Code:** Installér udvidelsen "PostgreSQL" og opret en forbindelse med oplysningerne fra
+linjen `DATABASE_URL_UNPOOLED` i `.env.local`. Den har formen
+`postgresql://BRUGER:ADGANGSKODE@SERVER/DATABASE`. Brug port `5432` og vælg en sikker forbindelse (SSL).
 
-Tabellerne oprettes automatisk, første gang API'et forbinder. Neon giver adressen som `postgresql://...`,
-og [database.py](app/shared/database.py) oversætter den selv til den form, SQLAlchemy skal bruge.
+### Tabellerne i databasen
 
-**Vigtigt:** Lad kun én person køre API'et ad gangen. Hver kørende API har sin egen outbox-relay, og to
-relays mod samme database kan komme til at behandle de samme events samtidig. Neon sætter databasen i dvale
-efter 5 minutter uden brug, så det første kald derefter tager et øjeblik.
+| Tabel | Indhold |
+|-------|---------|
+| `pim_product` | Ét produkt pr. række: SKU, navn, leverandør, land, toldkode, status |
+| `pim_bom_line` | Styklisten: materialerne i hvert produkt |
+| `pim_sync_status` | Om produktet er sendt til AX og Product Tool, og om det gik godt |
+| `pim_change_log_entry` | Ændringsloggen: hvem rettede hvad, hvornår og hvorfor |
+| `sc_information_request` | Anmodninger til leverandører om manglende oplysninger |
+| `outbox_event` | "Udbakken" med alle beskeder (events), også dem om slettede produkter |
 
-### Mulighed A – med Docker (anbefalet)
-
-```bash
-docker compose up -d --build
-# Er port 8000 optaget på din maskine:
-API_PORT=8100 docker compose up -d --build
-```
-
-Docker starter én container med API'et, som forbinder til Neon. Product Tool er sat til at fejle 20 % af
-gangene og være lidt langsomt (jf. Bilag B: *"very slow to load and it freezes"*). Så kan man se, hvordan
-løsningen håndterer fejl og prøver igen. Containeren starter automatisk igen, når Docker Desktop starter
-(`restart: unless-stopped`). Stop den med `docker compose stop`. Data i Neon påvirkes ikke.
-
-### Mulighed B – med Python
-
-Kræver Python 3.11 eller nyere.
-
-```bash
-# 1. Lav et virtuelt miljø og aktivér det
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-
-# 2. Installér afhængigheder
-pip install -r requirements.txt
-
-# 3. Start API'et
-uvicorn app.main:app --reload
-```
-
-Er port 8000 optaget på din maskine, så start med `uvicorn app.main:app --reload --port 8100` og brug
-port 8100 i stedet.
-
-### Åbn løsningen
-
-- **http://localhost:8000**: hjemmesiden for produktkoordinatorer. Den har dashboard, produktliste,
-  registrering, ret data med ændringslog, leverandøranmodninger og AX/Product Tool side om side.
-- **http://localhost:8000/docs**: en interaktiv side, hvor alle API-endpoints kan afprøves direkte
-  ("Try it out").
-
-### Eksempeldata
-
-Neon-databasen indeholder allerede 45 eksempelprodukter fra
-[data/eksempel_produkter.csv](data/eksempel_produkter.csv). Skal de indlæses igen, fx i en ny Neon-branch,
-så kør `python3 scripts/seed_via_api.py`, mens API'et kører. Produkter, hvis SKU allerede findes, springes
-over (409).
-
-### Se databasen i VS Code
-
-Brug fx extensionen "PostgreSQL" med værdierne fra `DATABASE_URL_UNPOOLED` i `.env.local`. Formatet er
-`postgresql://BRUGER:ADGANGSKODE@HOST/DATABASE`. Port `5432`, og vælg SSL ("Secure Connection").
-
-### Køre testene
-
-```bash
-pytest -v
-```
-
-### Demo i fem trin (til eksamen)
-
-Brug hjemmesiden på http://localhost:8000:
-
-1. **Registrér produkt:** udfyld alle felter. Produktet åbnes bagefter og står som *Valideret* og
-   *Synkroniseret* til både AX og Product Tool.
-2. **AX & Product Tool:** samme produkt ligger i begge systemer, men hvert system har sine egne feltnavne.
-   Det er anti-corruption layer'et, der har oversat.
-3. **Registrér et produkt uden toldkode:** valideringen fejler. Under **Leverandøranmodninger** står der
-   nu en anmodning til leverandøren.
-4. **Produkter → klik på produktet → Ret produktdata:** udfyld toldkoden og en årsag. Produktet
-   valideres og synkroniseres igen, og **ændringsloggen** viser, hvem der har ændret hvad og hvorfor.
-5. **Dashboard:** overblik over status, fejlede synkroniseringer, risikoscore og ventende events.
-6. **Slet et fejlregistreret produkt:** åbn produktet, angiv en årsag under **Slet produkt** og bekræft.
-   Produktet forsvinder også fra AX og Product Tool, og **Senest slettede produkter** på dashboardet viser,
-   hvem der slettede det og hvorfor.
-
-De samme trin kan også køres direkte mod API'et på `/docs`.
+**Vigtigt:** Lad kun én person ad gangen køre programmet. Kører to personer det samtidig, kan de to
+programmer komme til at behandle de samme beskeder på samme tid. Neon sætter databasen på pause efter
+5 minutter uden brug, så det første klik derefter kan tage et par sekunder.
 
 ---
 
-## 2. Hvad sker der, når man registrerer et produkt?
+## Hvor ligger hvad i koden?
 
-```
-Produktkoordinator
-      │  POST /products
-      ▼
-RegisterProductDataHandler ──► Product.register_product_data()
-      │                          (SKU-format, unik SKU via SkuUniquenessService)
-      ▼
-Én databasetransaktion:  pim_product + outbox_event("ProductDataRegistered")
-      │
-      ▼  OutboxRelay sender eventet videre via EventBus
-ValidateProductDataHandler ──► Product.validate_product_data()
-      │
-      ├── OK ──────► "ProductDataValidated" ──► SyncProductDataHandler
-      │                                            ├─► AxAdapter          ──► AX ERP
-      │                                            └─► ProductToolAdapter ──► Product Tool
-      │                                                  │ fejl? "SyncFailed" ──► prøv igen (max 3)
-      │
-      └── Mangler ─► "ValidationFailed" ──► Supplier Collaboration (opretter anmodning til leverandør)
-```
-
-Det svarer til Event Stormingens lane for PIM (figur 13), bare automatiseret. Hver pil efter outboxen er en
-**policy**: "når X sker, så gør Y". Policies'erne kobles sammen i [app/bootstrap.py](app/bootstrap.py).
-
----
-
-## 3. Mappestruktur – hvor ligger hvad?
+Koden er delt i lag. Hvert lag har én opgave, og hver linje i koden har en kommentar på dansk, der
+forklarer, hvad den gør.
 
 ```
 FTCode/
-├── app/
-│   ├── main.py                     Starter API'et, oversætter fejl til HTTP-koder, drift-endpoints
-│   ├── bootstrap.py                "Composition root": kobler porte, adaptere, handlers og events sammen
+├── app/                          Selve programmet
+│   ├── main.py                   Starter programmet og hjemmesiden
+│   ├── bootstrap.py              Samler alle delene og bestemmer, hvem der reagerer på hvilke beskeder
 │   │
-│   ├── pim/                        ★ Bounded context: Product Information Management (MVP'en)
-│   │   ├── domain/                 Forretningslogik – kender INTET til database, API eller AX
-│   │   │   ├── product.py          Product (aggregate root) med alle forretningsregler
-│   │   │   ├── value_objects.py    Sku, BomLine, SyncStatus (+ SyncSystem, SyncState)
-│   │   │   ├── entities.py         ChangeLogEntry
-│   │   │   ├── events.py           Domain events (tabel 4)
-│   │   │   ├── services.py         SkuUniquenessService, ValidationRiskService
-│   │   │   └── errors.py           Forretningsfejl
-│   │   ├── application/            Applikationslaget – dirigerer, men har ingen forretningsregler
-│   │   │   ├── ports.py            Porte: ProductRepository, AxPort, ProductToolPort, UnitOfWork
-│   │   │   ├── commands.py         RegisterProductData, ChangeProductData
-│   │   │   ├── handlers.py         Register-/Validate-/Change-/SyncProductDataHandler
-│   │   │   └── queries.py          Læsning til API og dashboard
-│   │   ├── infrastructure/         Adaptere – konkrete teknologier
-│   │   │   ├── orm.py              Databasetabeller (pim_*)
-│   │   │   ├── repository.py       SqlProductRepository + SqlUnitOfWork
-│   │   │   └── legacy_adapters.py  Anti-corruption layer: AxAdapter, ProductToolAdapter
-│   │   └── api.py                  REST-endpoints under /products
+│   ├── pim/                      Produktdata (hovedparten af programmet)
+│   │   ├── domain/               REGLERNE: hvad et produkt er, og hvad man må og ikke må
+│   │   │   ├── product.py          Produktet og alle reglerne for det
+│   │   │   ├── value_objects.py    Små byggesten: SKU, materiale-linje, synkroniseringsstatus
+│   │   │   ├── entities.py         En linje i ændringsloggen
+│   │   │   ├── events.py           Beskederne (fx "Produktet er registreret")
+│   │   │   ├── services.py         Tjek af unik SKU og beregning af risikoscore
+│   │   │   └── errors.py           Fejltyper (fx "SKU findes allerede")
+│   │   ├── application/          STYRINGEN: udfører en handling trin for trin
+│   │   │   ├── commands.py         Beskrivelse af handlingerne (registrér, ret, slet)
+│   │   │   ├── handlers.py         Udfører handlingerne
+│   │   │   ├── queries.py          Henter data til hjemmesiden og dashboardet
+│   │   │   └── ports.py            Beskriver hvad databasen og AX/Product Tool skal kunne
+│   │   ├── infrastructure/       FORBINDELSERNE til omverdenen
+│   │   │   ├── orm.py              Hvordan tabellerne i databasen ser ud
+│   │   │   ├── repository.py       Gemmer, henter og sletter produkter i databasen
+│   │   │   └── legacy_adapters.py  Oversætter til AX's og Product Tools egne feltnavne
+│   │   └── api.py                Adresserne hjemmesiden kalder (fx "registrér produkt")
 │   │
-│   ├── supplier_collaboration/     Stub: modtager ValidationFailed (egen tabel sc_*)
-│   │   └── listener.py
-│   ├── static/                     Hjemmesiden (vises på forsiden "/")
-│   │   ├── index.html              Sidens opbygning: faner, formularer og sidepanel
-│   │   ├── style.css               Udseende
-│   │   └── app.js                  Kalder API'et og viser svarene (ingen forretningslogik)
-│   ├── legacy_simulators/          Simulerede AX ERP og Product Tool (syntetiske data)
-│   │   └── systems.py
-│   └── shared/                     Fælles infrastruktur for alle moduler
-│       ├── database.py             Databaseforbindelse til Neon (læser .env.local)
-│       ├── outbox.py               Outbox-tabel, EventBus og OutboxRelay
-│       ├── events.py               Basisklasse for domain events
-│       └── clock.py                Tid i UTC
+│   ├── supplier_collaboration/   Leverandøranmodninger (opretter og fjerner dem)
+│   ├── legacy_simulators/        De simulerede AX og Product Tool
+│   ├── shared/                   Fælles værktøjer
+│   │   ├── database.py             Forbindelsen til databasen (læser .env.local)
+│   │   ├── outbox.py               "Udbakken" og relay'en, der sender beskeder videre
+│   │   ├── events.py               Fælles opbygning af beskeder
+│   │   └── clock.py                Tidspunkter
+│   └── static/                   Hjemmesiden (det du ser i browseren)
+│       ├── index.html              Sidens indhold og faner
+│       ├── style.css               Farver og layout
+│       └── app.js                  Henter data og viser dem på siden
 │
-├── data/eksempel_produkter.csv     Eksempeldata (kan åbnes i Excel)
+├── data/eksempel_produkter.csv   45 eksempelprodukter (kan åbnes i Excel)
 ├── scripts/
-│   ├── import_eksempeldata.py      Indlæser eksempeldata direkte i databasen
-│   └── seed_via_api.py             Indlæser eksempeldata gennem det kørende API (+ eksempler på rettelser)
-├── tests/
-│   ├── test_domain.py              Forretningsregler testet UDEN database
-│   └── test_api_flow.py            Hele flowet testet gennem API'et
-├── Dockerfile, docker-compose.yml  Container-opsætning
-├── .env.local, .neon               Forbindelse til den fælles Neon-database (hemmelig, må ikke på GitHub)
-└── .github/workflows/ci.yml        CI: kører tests og bygger Docker-image ved hvert push
+│   ├── seed_via_api.py             Lægger eksempelprodukterne ind via det kørende program
+│   └── import_eksempeldata.py      Lægger eksempelprodukterne direkte i databasen
+├── tests/                        Automatiske tests, der tjekker at programmet virker
+├── Dockerfile                    Opskriften på programmets "container"
+├── docker-compose.yml            Hvordan Docker starter programmet
+├── requirements.txt              De Python-pakker programmet bruger
+└── .env.local                    Adgangen til databasen (hemmelig)
 ```
 
-**Sådan læser man koden:** Start i [app/pim/domain/product.py](app/pim/domain/product.py), hvor
-forretningsreglerne ligger. Fortsæt med [app/pim/application/handlers.py](app/pim/application/handlers.py)
-og slut med [app/bootstrap.py](app/bootstrap.py), der viser, hvordan det hele hænger sammen. Alle linjer
-er kommenteret på dansk.
+**Sådan læser man koden:** Start i [app/pim/domain/product.py](app/pim/domain/product.py), hvor reglerne
+står. Se derefter [app/pim/application/handlers.py](app/pim/application/handlers.py) for, hvordan en
+handling udføres. Til sidst viser [app/bootstrap.py](app/bootstrap.py), hvordan delene hænger sammen.
+
+### Hvorfor lagene?
+
+- **Reglerne** (`domain`) ved intet om databasen, hjemmesiden eller AX. Derfor kan de testes for sig selv,
+  og de kan ikke omgås.
+- **Forbindelserne** (`infrastructure`) er de eneste, der ved, hvordan databasen og AX/Product Tool ser ud.
+  Ændrer AX sine feltnavne, skal kun én fil rettes.
+- **Modulerne** `pim` og `supplier_collaboration` taler kun sammen via beskeder. De kender ikke hinandens
+  indre, så det ene kan ændres uden at ødelægge det andet.
+
+### AX og Product Tool bruger andre feltnavne
+
+Programmet oversætter selv:
+
+| I programmet | I AX | I Product Tool |
+|--------------|------|----------------|
+| SKU | `ItemId` | `article_number` |
+| Navn | `ItemName` | `title` |
+| Leverandør | `VendAccount` | `supplier` |
+| Oprindelsesland | `OrigCountryRegionId` | `country_of_origin` |
+| Toldkode | `TaxTariffCode` | `hs_code` |
+| Stykliste | `BOM` | `materials` |
 
 ---
 
-## 4. Arkitektur
+## Tests
 
-### Modulær monolit (afsnit 4.1)
+Programmet har 30 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
+Product Tool, inklusiv rettelser, sletninger og hvad der sker, når Product Tool er nede.
 
-Løsningen er **én applikation i én container**, men den er delt op i moduler med klare grænser:
+Testene bruger deres egen midlertidige database, så de rører aldrig de rigtige data. Kør dem sådan:
 
-- `pim` og `supplier_collaboration` har hver deres tabeller (præfikserne `pim_` og `sc_`).
-- Modulerne importerer **aldrig** hinandens interne klasser.
-- Modulerne kommunikerer **kun via domain events** gennem outboxen. Supplier Collaboration kender kun
-  produktets id og ikke PIM's model.
-
-Så kan et modul senere flyttes ud som selvstændig service uden at ændre domænemodellen.
-
-### Ports & adapters (hexagonal arkitektur)
-
-```
-         Primær adapter                      Sekundære adaptere
-        (driver systemet)                  (drives af systemet)
-
-   ┌──────────┐     ┌─────────────────────────────┐     ┌──────────────────────┐
-   │ REST API │────►│  application  (handlers)    │────►│ SqlProductRepository │──► PostgreSQL (Neon)
-   │  api.py  │     │        │                    │     ├──────────────────────┤
-   └──────────┘     │        ▼                    │────►│ AxAdapter        ACL │──► AX ERP
-                    │  domain (Product, regler)   │     ├──────────────────────┤
-                    │  ports.py = abstrakte porte │────►│ ProductToolAdapter ACL──► Product Tool
-                    └─────────────────────────────┘     └──────────────────────┘
-```
-
-Domænet kender kun de abstrakte porte. Derfor:
-
-- kan forretningsreglerne testes uden database (se `tests/test_domain.py`)
-- kan databasen skiftes (SQLite, PostgreSQL eller MongoDB) ved kun at skrive en ny adapter
-- påvirker ændringer i AX eller Product Tool kun `legacy_adapters.py`
-
-### Anti-corruption layer (figur 15)
-
-De simulerede legacy-systemer har bevidst **andre feltnavne** end PIM:
-
-| PIM (vores model) | AX ERP                | Product Tool        |
-|-------------------|-----------------------|---------------------|
-| `sku`             | `ItemId`              | `article_number`    |
-| `name`            | `ItemName`            | `title`             |
-| `supplier_id`     | `VendAccount`         | `supplier`          |
-| `origin_country`  | `OrigCountryRegionId` | `country_of_origin` |
-| `customs_code`    | `TaxTariffCode`       | `hs_code`           |
-| `bom`             | `BOM[ItemId, BOMQty, UnitId]` | `materials[name, amount, unit]` |
-
-Adapterne oversætter både **data** og **fejl**: `AxUnavailableError` og `ProductToolTimeout` bliver til
-vores egen `LegacySystemError`.
-
-### Outbox-mønsteret og eventual consistency
-
-Produktet og dets events gemmes i **samme transaktion**. Bagefter sender `OutboxRelay` eventsene videre.
-Går applikationen ned imellem, bliver eventsene sendt ved næste opstart, så **intet event går tabt**.
-
-Prisen er to ting:
-
-- **At-least-once:** Et event kan blive leveret to gange. Supplier Collaboration er derfor idempotent:
-  `source_event_id` er unik (se testen `test_samme_event_to_gange_giver_kun_en_anmodning`).
-- **Eventual consistency:** Andre moduler reagerer kort efter, ikke i samme øjeblik.
-
----
-
-## 5. Fra rapport til kode (mapping-tabel)
-
-| Begreb i rapporten (tabel 3, figur 18)    | Type             | Klasse i koden | Tabel |
-|-------------------------------------------|------------------|----------------|-------|
-| Produkt                                   | Aggregate root   | `Product` – [product.py](app/pim/domain/product.py) | `pim_product` |
-| SKU                                       | Value object     | `Sku` – [value_objects.py](app/pim/domain/value_objects.py) | `pim_product.sku` (UNIQUE) |
-| BOM                                       | Value object     | `BomLine` | `pim_bom_line` |
-| Synkroniseringsstatus                     | Value object     | `SyncStatus` | `pim_sync_status` (UNIQUE product_id + system) |
-| Ændring                                   | Entitet          | `ChangeLogEntry` – [entities.py](app/pim/domain/entities.py) | `pim_change_log_entry` |
-| Redigeringsdeadline                       | Felt + regel     | `Product.edit_deadline`, `change_product_data()` | `pim_product.edit_deadline` |
-| Unik SKU                                  | Domain service   | `SkuUniquenessService` – [services.py](app/pim/domain/services.py) | – |
-| ValidationRiskService (ML)                | Domain service   | `ValidationRiskService` (regelbaseret pladsholder) | – |
-| ProductRepository, AxPort, ProductToolPort | Porte           | [ports.py](app/pim/application/ports.py) | – |
-| Register/Validate/Change/Delete/Sync…Handler | Application service | [handlers.py](app/pim/application/handlers.py) | – |
-| Domain events (tabel 4)                   | Events           | [events.py](app/pim/domain/events.py) | `outbox_event` |
-| Anti-corruption layer                     | Adaptere         | [legacy_adapters.py](app/pim/infrastructure/legacy_adapters.py) | – |
-| Optimistisk låsning                       | Teknisk          | `version_id_col` i [orm.py](app/pim/infrastructure/orm.py) | `pim_product.version` |
-
-### Events og hvem der lytter (tabel 4)
-
-| Event                   | Udløses af                | Lyttes på af |
-|-------------------------|---------------------------|--------------|
-| `ProductDataRegistered` | `register_product_data()` | `ValidateProductDataHandler` (validerer automatisk) |
-| `ProductDataValidated`  | `validate_product_data()` | `SyncProductDataHandler` (synkroniserer) |
-| `ValidationFailed`      | `validate_product_data()` | Supplier Collaboration (anmodning til leverandør) |
-| `ProductDataSynced`     | `record_sync_success()`   | Dashboardet (læser status) |
-| `SyncFailed`            | `record_sync_failure()`   | `SyncProductDataHandler` (nyt forsøg, maks. 3) |
-| `ProductDataChanged`    | `change_product_data()`   | `ValidateProductDataHandler` (validerer igen) |
-| `ProductDataDeleted`    | `delete_product_data()`   | `SyncProductDataHandler` (fjerner fra AX og Product Tool), Supplier Collaboration (fjerner anmodninger), dashboardet (viser sletningen) |
-
----
-
-## 6. API-endpoints
-
-| Metode | Sti | Use case |
-|--------|-----|----------|
-| `POST`  | `/products` | Register product data |
-| `GET`   | `/products` | Oversigt |
-| `GET`   | `/products/{id}` | Ét produkt med status og risikoscore |
-| `PATCH` | `/products/{id}` | Change product data |
-| `DELETE` | `/products/{id}` | Delete product data (body: `deleted_by`, `reason`, `has_extended_rights`) |
-| `POST`  | `/products/{id}/validate` | Validate product data (manuelt) |
-| `POST`  | `/products/{id}/sync` | Sync product data (manuelt, fx efter fejl) |
-| `GET`   | `/products/{id}/changelog` | View change history |
-| `GET`   | `/dashboard` | Overblik og observability |
-| `GET`   | `/supplier-collaboration/requests` | Anmodninger fra ValidationFailed |
-| `GET`   | `/legacy/ax`, `/legacy/product-tool` | Se indholdet i de simulerede systemer |
-| `POST`  | `/outbox/relay` | Kør outbox-relay'en manuelt |
-| `GET`   | `/` | Hjemmesiden (brugerflade) |
-| `GET`   | `/health` | Sundhedstjek |
-
-Eksempel på registrering:
-
-```json
-POST /products
-{
-  "sku": "1000001",
-  "supplier_id": "SUP-NINGBO-01",
-  "registered_by": "anna.pc",
-  "name": "Halloween græskarlampe",
-  "origin_country": "CN",
-  "customs_code": "94054990",
-  "bom": [{"material": "Plastik", "quantity": 120, "unit": "g"}]
-}
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pytest -v
 ```
 
-Fejl returneres som `{"error": "<Fejltype>", "detail": "<forklaring>"}`:
-
-| Statuskode | Hvornår |
-|------------|---------|
-| 404 | Produktet findes ikke |
-| 409 | SKU'en findes allerede, eller produktet er ændret af en anden samtidig |
-| 403 | Redigeringsdeadline er overskredet |
-| 422 | Ugyldige data |
+Testene kører også automatisk på GitHub, hver gang der lægges ny kode op.
 
 ---
 
-## 7. Forretningsregler
+## Indstillinger
 
-Alle regler håndhæves i `Product` eller i et value object. De kan derfor ikke omgås via API'et.
+| Indstilling | Hvad gør den? | Standard |
+|-------------|---------------|----------|
+| `DATABASE_URL` | Adressen på databasen | Læses fra `.env.local` |
+| `PRODUCT_TOOL_FAILURE_RATE` | Hvor ofte det simulerede Product Tool fejler (0 = aldrig, 1 = altid) | 0,2 i Docker |
+| `PRODUCT_TOOL_LATENCY_SECONDS` | Hvor langsomt det simulerede Product Tool svarer | 0,3 sekunder i Docker |
+| `API_PORT` | Hvilken port hjemmesiden bruger | 8000 |
 
-| Regel | Hvor | Kilde |
-|-------|------|-------|
-| SKU er præcis 7 cifre* | `Sku` | – |
-| SKU skal være unik | `SkuUniquenessService` | Tabel 3 |
-| BOM-mængde > 0, gyldig enhed (g, kg, pcs, m, cm, ml, l) | `BomLine` | – |
-| Komplet = navn + landekode (2 bogstaver) + toldkode (6–10 cifre) + min. én BOM-linje | `_find_missing_fields()` | Bilag C |
-| Kun validerede data må synkroniseres | `ensure_can_sync()` | Afsnit 4.2 |
-| Ændringer efter deadline kræver udvidede rettigheder | `change_product_data()` | Bilag B |
-| Hver ændring kræver en årsag og logges med bruger og tidspunkt | `change_product_data()` | Bilag B |
-| Sletning kræver en årsag og udvidede rettigheder efter deadline. Hvem, hvornår og hvorfor bevares i `ProductDataDeleted` | `delete_product_data()` | Bilag B |
-| En ændring nulstiller valideringen, så data skal valideres igen | `change_product_data()` | – |
-| SKU kan ikke ændres (identitet) | `EDITABLE_FIELDS` | – |
-| Maks. 3 automatiske genforsøg ved synkroniseringsfejl | `SyncProductDataHandler.MAX_SYNC_ATTEMPTS` | – |
-
-\* SKU-formatet og valideringsreglerne er antagelser i MVP'en. De bør afstemmes med Flying Tiger.
+Er port 8000 optaget på din computer, så start med `API_PORT=8100 docker compose up -d --build` og åbn
+http://localhost:8100.
 
 ---
 
-## 8. Datamodel
+## Hvad er ikke med?
 
-Ét `Product`-aggregat gemmes i fire tabeller i én transaktion. Events gemmes i `outbox_event` i samme
-transaktion.
-
-```
-pim_product (product_id PK, sku UNIQUE, name, supplier_id, origin_country,
-             customs_code, edit_deadline, validation_status, missing_fields, version)
-   ├── 1:N  pim_bom_line         (id, product_id FK, position, material, quantity, unit)
-   ├── 1:2  pim_sync_status      (id, product_id FK, system, state, last_attempt_at,
-   │                              failed_attempts, last_error)   UNIQUE(product_id, system)
-   └── 1:N  pim_change_log_entry (entry_id PK, product_id FK, changed_by, changed_at,
-                                  changed_field, old_value, new_value, reason)
-
-outbox_event (id, event_id UNIQUE, module, event_type, payload JSON,
-              occurred_at, published_at, attempts)
-
-sc_information_request (id, source_event_id UNIQUE, product_id, sku,
-                        supplier_id, missing_fields JSON, created_at)
-```
-
-**Valg af database:** Databasen er PostgreSQL hos Neon. Koden bruger SQLAlchemy, så testene kan køre mod
-en midlertidig SQLite-fil uden netværk, mens løsningen selv bruger Neon. Vi har valgt PostgreSQL frem for MongoDB, fordi
-outbox-mønsteret kræver, at produktet og dets events gemmes i én transaktion, og fordi reglerne om unik
-SKU, én synkroniseringsstatus pr. system og idempotente leverandøranmodninger håndhæves som
-UNIQUE-constraints i databasen. Valget påvirker kun adapterne i `infrastructure/`. Domænet er det samme.
-
----
-
-## 9. Test, CI og drift
-
-- **Tests:** 30 tests i alt.
-  - `test_domain.py` tester forretningsreglerne helt uden database.
-  - `test_api_flow.py` tester hele flowet: registrering, validering, synkronisering, ændringslog,
-    deadline, dublet-SKU, Product Tool-nedbrud med genforsøg, idempotens og sletning (også når Product
-    Tool er nede under oprydningen).
-- **CI:** [.github/workflows/ci.yml](.github/workflows/ci.yml) kører testene og bygger Docker-imaget ved
-  hvert push til GitHub.
-- **Observability – "hvordan opdager vi fejl, før brugerne gør?":**
-  - Logning af alle handlinger: `INFO` ved succes, `WARNING` ved synkroniseringsfejl og `ERROR`, når
-    genforsøg opgives.
-  - `GET /dashboard` viser fejlede synkroniseringer, produkter med høj risiko og antal ventende
-    outbox-events. Vokser `outbox_pending_events`, er relay'en gået i stå.
-  - `GET /health` kan bruges af Docker eller overvågningsværktøjer.
-- **Konfiguration via miljøvariabler:**
-
-  | Variabel | Standard | Betydning |
-  |----------|----------|-----------|
-  | `DATABASE_URL` | læses fra `.env.local` | Forbindelsen til Neon (`postgresql://...` virker direkte) |
-  | `PRODUCT_TOOL_FAILURE_RATE` | `0` | Sandsynlighed for at Product Tool fejler (0–1) |
-  | `PRODUCT_TOOL_LATENCY_SECONDS` | `0` | Kunstig forsinkelse i Product Tool |
-  | `API_PORT` | `8000` | API'ets port i docker-compose |
-
----
-
-## 10. Afgrænsning – hvad er ikke med?
-
-| Ikke med i MVP'en | Status |
-|-------------------|--------|
-| **Product Documentation** (figur 20) | Kun designet. Er ikke implementeret. |
-| **Supplier Collaboration** (figur 19) | Kun stub. Modtager `ValidationFailed` og opretter en anmodning, men sender ingen e-mails, deadlines eller rykkere. Næste skridt er `InformationRequest`-aggregatet med `EmailPort`. |
-| **Rigtige AX- og Product Tool-integrationer** | Erstattet af simulatorer med syntetiske data. Simulatorernes indhold ligger kun i hukommelsen og nulstilles ved genstart. |
-| **Login og roller** | Bruger og "udvidede rettigheder" sendes i requesten. I en rigtig løsning kommer de fra login (fx Azure AD). |
-| **ValidationRiskService** | Regelbaseret pladsholder. Kan erstattes af en ML-model trænet på historiske valideringsfejl og forsinkelser. |
-| **Outbox-relay** | Kører efter hver request og ved opstart. I produktion bør den køre som en separat baggrundsproces eller bruge en message broker. |
+- **Login:** Brugernavnet skrives i feltet øverst på siden. Der er ingen adgangskode.
+- **Rigtige AX og Product Tool:** Programmet bruger simulerede udgaver, som tømmes ved genstart.
+- **E-mails til leverandører:** Anmodningerne oprettes, men der sendes ingen e-mails.
+- **Risikoscore:** Beregnes ud fra simple regler (fx hvor mange felter der mangler).

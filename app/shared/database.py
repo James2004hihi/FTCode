@@ -33,6 +33,7 @@ def _read_env_local(key: str) -> str | None:
     """Finder en værdi (fx DATABASE_URL) i .env.local. Returnerer None, hvis den ikke findes."""
     # Ingen fil, ingen værdi
     if not ENV_LOCAL_PATH.exists():
+        # Ingen fil betyder ingen værdi
         return None
     # Gå filen igennem linje for linje (formatet er NAVN=værdi eller NAVN="værdi")
     for line in ENV_LOCAL_PATH.read_text(encoding="utf-8").splitlines():
@@ -40,6 +41,7 @@ def _read_env_local(key: str) -> str | None:
         name, _, value = line.strip().partition("=")
         # Er det den værdi, vi leder efter, fjernes eventuelle anførselstegn
         if name.strip() == key:
+            # Returnér værdien uden anførselstegn omkring
             return value.strip().strip('"').strip("'")
     # Værdien stod ikke i filen
     return None
@@ -51,6 +53,7 @@ def get_database_url() -> str:
     url = os.getenv("DATABASE_URL") or _read_env_local("DATABASE_URL")
     # Uden adresse kan løsningen ikke køre, så vi forklarer tydeligt hvad der mangler
     if not url:
+        # Stop programmet med en forklaring
         raise RuntimeError(
             "DATABASE_URL mangler. Kør 'neon init' i projektmappen (se README), så .env.local bliver lavet."
         )

@@ -1,6 +1,6 @@
 """Porte (ports) - de abstrakte grænseflader domænet og applikationslaget bruger.
 
-Ports & adapters-mønsteret (Khononov, 2022): Her beskrives KUN hvad der skal
+Ports & adapters-mønsteret: Her beskrives KUN hvad der skal
 kunne lade sig gøre (fx "gem et produkt", "send til AX"). HVORDAN det sker,
 står i adapterne i infrastructure-mappen. Derfor kan databasen eller AX
 udskiftes uden at ændre forretningslogikken.

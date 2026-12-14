@@ -1,4 +1,4 @@
-"""Domain events som Product-aggregatet udsender (tabel 4 i rapporten)."""
+"""Domain events som Product-aggregatet udsender (beskeder om noget, der er sket)."""
 
 # dataclass bruges til at definere eventsene kort
 from dataclasses import dataclass

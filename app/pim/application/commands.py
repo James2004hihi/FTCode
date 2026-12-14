@@ -1,4 +1,4 @@
-"""Commands - brugerens ønsker til systemet (blå sedler i Event Stormingen).
+"""Commands - brugerens ønsker til systemet (fx "registrér", "ret", "slet").
 
 En command er en simpel datapakke. Den indeholder ingen logik; den sendes
 til en handler, som udfører den.

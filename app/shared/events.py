@@ -2,7 +2,7 @@
 
 Et domain event beskriver noget, der ER sket i forretningen (datid),
 fx "ProductDataValidated". Andre moduler kan reagere på events uden at
-kende det modul, der udsendte dem (Khononov, 2022).
+kende det modul, der udsendte dem.
 """
 
 # dataclass laver automatisk __init__ osv.; field bruges til standardværdier; fields til at løbe felterne igennem

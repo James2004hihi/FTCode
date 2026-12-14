@@ -15,7 +15,7 @@ import uuid
 # eq=False betyder at vi selv bestemmer hvornår to entiteter er ens (se __eq__ nedenfor)
 @dataclass(eq=False)
 class ChangeLogEntry:
-    """Én registreret ændring: hvem ændrede hvad, hvornår og hvorfor (Bilag B)."""
+    """Én registreret ændring: hvem ændrede hvad, hvornår og hvorfor (sporbarhed)."""
 
     # Hvem der foretog ændringen
     changed_by: str

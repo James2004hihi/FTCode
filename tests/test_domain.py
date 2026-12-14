@@ -1,7 +1,7 @@
 """Tests af domænemodellen - UDEN database, API eller legacy-systemer.
 
 Det viser fordelen ved ports & adapters: forretningsreglerne kan testes
-helt isoleret (afsnit 4.1).
+helt isoleret.
 """
 
 # timedelta bruges til at flytte tiden frem og tilbage
@@ -164,7 +164,7 @@ def test_aendring_kraever_aarsag():
 
 
 def test_aendring_efter_deadline_kraever_udvidede_rettigheder():
-    """Efter redigeringsdeadline låses data (Bilag B) - medmindre man har udvidede rettigheder."""
+    """Efter redigeringsdeadline låses data - medmindre man har udvidede rettigheder."""
     # Produkt med deadline i går
     product = make_product(edit_deadline=utcnow() - timedelta(days=1))
     # Uden rettigheder: fejl
@@ -181,14 +181,19 @@ def test_sletning_udsender_event_med_bruger_og_aarsag():
     """Sletning udsender ProductDataDeleted, så det kan spores, selvom produktet er væk."""
     # Opret produkt og tøm events fra registreringen
     product = make_product()
+    # Fjern eventet fra registreringen, så kun sletningens event er tilbage
     product.pull_events()
     # Slet
     product.delete_product_data(deleted_by="anna", reason="Registreret med forkert SKU", now=utcnow())
     # Ét event med hvem og hvorfor
     events = product.pull_events()
+    # Præcis ét event, og det er ProductDataDeleted
     assert len(events) == 1 and isinstance(events[0], ProductDataDeleted)
+    # Hvem der slettede
     assert events[0].deleted_by == "anna"
+    # Hvorfor
     assert events[0].reason == "Registreret med forkert SKU"
+    # Hvilket produkt
     assert events[0].sku == "1000001"
 
 
@@ -212,6 +217,7 @@ def test_sletning_efter_deadline_kraever_udvidede_rettigheder():
         product.delete_product_data(deleted_by="anna", reason="Fejlregistrering", now=utcnow())
     # Med rettigheder: OK (eventet udsendes)
     product.delete_product_data(deleted_by="leder", reason="Fejlregistrering", now=utcnow(), has_extended_rights=True)
+    # Det sidste event er ProductDataDeleted
     assert isinstance(product.pull_events()[-1], ProductDataDeleted)
 
 

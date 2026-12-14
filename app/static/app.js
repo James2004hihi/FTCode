@@ -1,5 +1,5 @@
 // =====================================================================
-// Frontend til PIM-MVP'en.
+// Frontend til PIM (hjemmesiden).
 // Siden indeholder ingen forretningslogik - den kalder blot API'et
 // (de samme endpoints som på /docs) og viser svarene.
 // =====================================================================

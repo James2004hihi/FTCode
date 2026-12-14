@@ -121,7 +121,7 @@ def build_container(
     bus.subscribe("ProductDataValidated", sync.on_validated)
     # Policy: når synkronisering fejler -> prøv igen (op til 3 gange)
     bus.subscribe("SyncFailed", sync.on_sync_failed)
-    # Supplier Collaboration lytter på manglende information (downstream, figur 15)
+    # Supplier Collaboration lytter på manglende information (og kontakter leverandøren)
     bus.subscribe("ValidationFailed", supplier_collaboration.on_validation_failed)
     # Policy: når et produkt slettes -> Supplier Collaboration fjerner sine anmodninger om det
     bus.subscribe("ProductDataDeleted", supplier_collaboration.on_product_deleted)
