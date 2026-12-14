@@ -52,12 +52,40 @@ class ValidationStatus(str, Enum):
     """Hvor produktet er i valideringen."""
 
     # Venter på validering (fx efter registrering eller ændring)
-    PENDING = "PENDING"
+    PENDING = "NOT_VALIDATED"
     # Produktdata overholder reglerne
-    VALIDATED = "VALIDATED"
+    VALIDATED = "VALID"
     # Der mangler information eller noget er forkert
-    FAILED = "FAILED"
+    FAILED = "INVALID"
 
+
+
+# Største længde for navne, materialer og brugernavne (skemaet: varchar(200), varchar(200) og varchar(100))
+MAX_NAME_LENGTH = 200
+MAX_USER_LENGTH = 100
+
+
+def _check_stored_values(*, by: str, name: str | None = None, origin_country: str | None = None, customs_code: str | None = None, **_ignored) -> None:
+    """Afviser værdier der ikke kan gemmes i databasen (fx for lang tekst eller forkert landekode).
+
+    Kun de felter, der er angivet, kontrolleres. Værdier der er None springes over.
+    """
+    # Brugernavnet må ikke være for langt
+    if by is not None and len(str(by)) > MAX_USER_LENGTH:
+        # Kast fejl
+        raise InvalidChange(f"Brugernavnet må højst være {MAX_USER_LENGTH} tegn")
+    # Navnet må ikke være for langt
+    if name is not None and len(str(name)) > MAX_NAME_LENGTH:
+        # Kast fejl
+        raise InvalidChange(f"Navnet må højst være {MAX_NAME_LENGTH} tegn")
+    # Landekoden skal være to bogstaver (tomt er tilladt)
+    if origin_country and not COUNTRY_PATTERN.match(str(origin_country).upper()):
+        # Kast fejl
+        raise InvalidChange(f"Oprindelsesland '{origin_country}' skal være to bogstaver, fx CN eller DK")
+    # Toldkoden skal være 6-10 cifre (tomt er tilladt)
+    if customs_code and not CUSTOMS_CODE_PATTERN.match(str(customs_code)):
+        # Kast fejl
+        raise InvalidChange(f"Toldkode '{customs_code}' skal være 6-10 cifre")
 
 class Product:
     """Aggregate root for produktdata."""
@@ -128,6 +156,8 @@ class Product:
         Data må gerne være ufuldstændige her - leverandøren har måske ikke
         sendt det hele endnu. Det fanges i valideringen bagefter.
         """
+        # Disse regler kræves af databasen (skemaet), så ugyldige værdier afvises med det samme
+        _check_stored_values(name=name, origin_country=origin_country, customs_code=customs_code, by=registered_by)
         # Leverandøren skal kendes, ellers kan vi ikke følge op
         if not supplier_id or not supplier_id.strip():
             # Kast fejl
@@ -264,6 +294,8 @@ class Product:
             raise EditDeadlinePassed(
                 f"Redigeringsdeadline ({self.edit_deadline.isoformat()}) er overskredet. Kræver udvidede rettigheder."
             )
+        # Samme krav til databasen som ved registrering
+        _check_stored_values(**{field: value}, by=changed_by)
         # Gem den gamle værdi som tekst til loggen
         old_value = self._value_as_text(field)
         # BOM kommer som en liste af dictionaries og skal laves om til BomLine-objekter

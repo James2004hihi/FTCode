@@ -80,9 +80,9 @@ const currentUser = () => $("current-user").value.trim() || "ukendt";
 // Laver et farvet statusmærke ud fra en status-tekst
 function badge(status) {
   // Hvilken farve hver status skal have
-  const colors = { VALIDATED: "ok", SUCCEEDED: "ok", PENDING: "warn", NOT_SYNCED: "neutral", FAILED: "bad" };
+  const colors = { VALID: "ok", SUCCEEDED: "ok", NOT_VALIDATED: "warn", PENDING: "neutral", INVALID: "bad", FAILED: "bad" };
   // Danske tekster til visning
-  const labels = { VALIDATED: "Valideret", SUCCEEDED: "Synkroniseret", PENDING: "Afventer", NOT_SYNCED: "Ikke synkroniseret", FAILED: "Fejlet" };
+  const labels = { VALID: "Valideret", SUCCEEDED: "Synkroniseret", NOT_VALIDATED: "Afventer", PENDING: "Ikke synkroniseret", INVALID: "Mangler information", FAILED: "Fejlet" };
   // Byg HTML for mærket
   return `<span class="badge ${colors[status] || "neutral"}">${esc(labels[status] || status)}</span>`;
 }
@@ -148,11 +148,11 @@ async function loadDashboard() {
     // Antal produkter
     [d.products_total, "Produkter i alt"],
     // Validerede
-    [d.by_validation_status.VALIDATED, "Validerede"],
+    [d.by_validation_status.VALID, "Validerede"],
     // Fejlede valideringer
-    [d.by_validation_status.FAILED, "Mangler information"],
+    [d.by_validation_status.INVALID, "Mangler information"],
     // Afventer
-    [d.by_validation_status.PENDING, "Afventer validering"],
+    [d.by_validation_status.NOT_VALIDATED, "Afventer validering"],
     // Synkroniseret til AX
     [d.sync.AX.SUCCEEDED || 0, "Synkroniseret til AX"],
     // Synkroniseret til Product Tool

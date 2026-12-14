@@ -1,11 +1,22 @@
 """Adapter: SQL-implementering af ProductRepository og UnitOfWork.
 
-Her oversættes mellem domænets Product-objekt og databasens tabeller.
+Her oversættes mellem domænets Product-objekt og databasens tabeller i skemaet pim.
 Det er den eneste fil i PIM, der ved, hvordan et produkt ligger i databasen.
+
+Tre ting oversættes her:
+  - Leverandøren: domænet bruger en kode (fx "SUP-NINGBO-01"), databasen bruger et UUID.
+    Koden omregnes til et fast UUID, så samme kode altid giver samme UUID.
+  - Valideringsstatus og synkroniseringsstatus: domænets navne oversættes til skemaets værdier.
+  - Redigeringsdeadline: domænet bruger tidspunkt, skemaet bruger kun dato.
 """
 
-# select bruges til at lave SQL-forespørgsler
-from sqlalchemy import select
+# date og datetime bruges til at omregne deadlines
+from datetime import date, datetime, time, timezone
+# uuid bruges til at lave faste UUID'er til leverandørkoder
+import uuid
+
+# select og delete bruges til forespørgsler
+from sqlalchemy import delete, select
 # Session er en database-session; sessionmaker laver sessioner
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -13,95 +24,152 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.pim.application.ports import ProductRepository, UnitOfWork
 # Domæneklasser
 from app.pim.domain.entities import ChangeLogEntry
-# Produktet (aggregatet) og dets valideringsstatus
 from app.pim.domain.product import Product, ValidationStatus
-# Små værdiobjekter: stykliste-linje, SKU og synkroniseringsstatus
 from app.pim.domain.value_objects import BomLine, Sku, SyncState, SyncStatus, SyncSystem
 # Tabelklasser
-from app.pim.infrastructure.orm import BomLineRow, ChangeLogEntryRow, ProductRow, SyncStatusRow
-# Hjælpefunktion til tidszoner
-from app.shared.clock import as_utc
+from app.pim.infrastructure.orm import BomLineRow, ChangeLogEntryRow, ProductRow, SyncStatusRow, ValidationIssueRow
 # Funktion der lægger events i outboxen
 from app.shared.outbox import add_events_to_outbox
+# Hjælpefunktion til tidszoner
+from app.shared.clock import as_utc
 
-# Navnet på modulet, som skrives på events i outboxen
-MODULE_NAME = "pim"
+# Fast navnerum: samme leverandørkode giver altid det samme UUID
+SUPPLIER_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "pim/supplier")
+
+# Oversættelse fra domænets valideringsstatus til skemaets værdi
+VALIDATION_TO_DB = {
+    # Venter på validering
+    ValidationStatus.PENDING: "NOT_VALIDATED",
+    # Valideret
+    ValidationStatus.VALIDATED: "VALID",
+    # Fejlet (mangler information)
+    ValidationStatus.FAILED: "INVALID",
+}
+# Den omvendte oversættelse
+VALIDATION_FROM_DB = {v: k for k, v in VALIDATION_TO_DB.items()}
+
+# Oversættelse fra domænets synkroniseringsstatus til skemaets værdi
+SYNC_TO_DB = {
+    # Ikke synkroniseret endnu
+    SyncState.NOT_SYNCED: "PENDING",
+    # Lykkedes
+    SyncState.SUCCEEDED: "SUCCEEDED",
+    # Fejlet
+    SyncState.FAILED: "FAILED",
+}
+# Den omvendte oversættelse
+SYNC_FROM_DB = {v: k for k, v in SYNC_TO_DB.items()}
+
+
+def supplier_to_uuid(supplier_id: str) -> str:
+    """Giver leverandøren som UUID. Er værdien allerede et UUID, bruges den som den er."""
+    # Prøv at læse værdien som UUID
+    try:
+        # Hvis det lykkes, er det allerede et UUID
+        return str(uuid.UUID(supplier_id))
+    # Er det en leverandørkode (fx "SUP-NINGBO-01"), laves den om til et fast UUID
+    except ValueError:
+        # Samme kode giver altid samme UUID
+        return str(uuid.uuid5(SUPPLIER_NAMESPACE, supplier_id))
+
+
+def deadline_to_date(deadline: datetime) -> date:
+    """Domænets deadline (tidspunkt) bliver til en dato i UTC."""
+    # Omregn til UTC og tag datoen
+    return deadline.astimezone(timezone.utc).date()
+
+
+def date_to_deadline(day: date) -> datetime:
+    """Databasens dato bliver til et tidspunkt: slutningen af dagen i UTC."""
+    # Kl. 23:59:59 den dag
+    return datetime.combine(day, time(23, 59, 59), tzinfo=timezone.utc)
 
 
 class SqlProductRepository(ProductRepository):
     """Gemmer og henter Product-aggregater med SQLAlchemy."""
 
-    # Opretter repository'et med den databasesession, det skal bruge
+    # Gem sessionen; den deles med UnitOfWork, så alt sker i én transaktion
     def __init__(self, session: Session) -> None:
-        # Gem sessionen (den deles med UnitOfWork, så alt sker i én transaktion)
+        # Gem sessionen
         self._session = session
 
     def save(self, product: Product) -> None:
         """Gemmer produktet OG dets nye events i samme transaktion (outbox-mønsteret)."""
-        # Find den eksisterende række, hvis produktet allerede er gemt
-        row = self._session.get(ProductRow, product.product_id)
+        # Produktets id som tekst
+        pid = product.product_id
+        # Find produktets række, hvis det allerede er gemt
+        row = self._session.get(ProductRow, pid)
         # Er det et nyt produkt, oprettes en ny række
         if row is None:
             # Ny række med id
-            row = ProductRow(product_id=product.product_id)
+            row = ProductRow(product_id=pid)
             # Tilføj den til sessionen
             self._session.add(row)
-        # Kopiér de simple felter fra domænet til rækken
+        # SKU
         row.sku = str(product.sku)
+        # Leverandør som UUID
+        row.supplier_id = supplier_to_uuid(product.supplier_id)
         # Navn
-        row.name = product.name
-        # Leverandør
-        row.supplier_id = product.supplier_id
-        # Land
+        row.product_name = product.name
+        # Oprindelsesland
         row.origin_country = product.origin_country
         # Toldkode
         row.customs_code = product.customs_code
-        # Deadline
-        row.edit_deadline = product.edit_deadline
-        # Status gemmes som tekst
-        row.validation_status = product.validation_status.value
-        # Manglende felter som kommasepareret tekst
-        row.missing_fields = ",".join(product.missing_fields)
-        # BOM-linjerne erstattes helt (value objects har ingen identitet, så det er korrekt)
-        row.bom_lines = [
-            # Én række pr. linje
-            BomLineRow(position=i, material=l.material, quantity=l.quantity, unit=l.unit)
-            # enumerate giver både nummer (i) og linje (l)
-            for i, l in enumerate(product.bom)
-        ]
+        # Deadline som dato
+        row.edit_deadline = deadline_to_date(product.edit_deadline)
+        # Valideringsstatus i skemaets værdi
+        row.validation_status = VALIDATION_TO_DB[product.validation_status]
+        # Gem rækken, så den har en version og kan bruges af de andre tabeller
+        self._session.flush()
+
+        # Styklisten erstattes helt (værdiobjekter har ingen identitet)
+        self._session.execute(delete(BomLineRow).where(BomLineRow.product_id == pid))
+        # Én række pr. linje; linjenumrene starter på 1
+        for number, line in enumerate(product.bom, start=1):
+            # Tilføj linjen
+            self._session.add(BomLineRow(product_id=pid, line_no=number, material=line.material, quantity=line.quantity, unit=line.unit))
+
         # Synkroniseringsstatus: opdatér eksisterende rækker eller lav nye
-        existing_status = {s.system: s for s in row.sync_statuses}
-        # Gå alle statusser igennem
         for system, status in product.sync_statuses.items():
-            # Find rækken for systemet, eller lav en ny
-            status_row = existing_status.get(system.value)
-            # Ny række hvis den ikke findes
+            # Find rækken for systemet
+            status_row = self._session.get(SyncStatusRow, (pid, system.value))
+            # Findes den ikke, oprettes den
             if status_row is None:
-                # Opret
-                status_row = SyncStatusRow(system=system.value)
-                # Tilføj til produktets liste
-                row.sync_statuses.append(status_row)
-            # Kopiér værdierne
-            status_row.state = status.state.value
+                # Ny række
+                status_row = SyncStatusRow(product_id=pid, system=system.value)
+                # Tilføj den
+                self._session.add(status_row)
+            # Status i skemaets værdi
+            status_row.state = SYNC_TO_DB[status.state]
             # Seneste forsøg
             status_row.last_attempt_at = status.last_attempt_at
-            # Antal fejl
+            # Antal fejl i træk
             status_row.failed_attempts = status.failed_attempts
-            # Fejlbesked
+            # Seneste fejlbesked
             status_row.last_error = status.last_error
+
+        # Manglende felter erstattes helt (de beskriver kun seneste validering)
+        self._session.execute(delete(ValidationIssueRow).where(ValidationIssueRow.product_id == pid))
+        # Gem hvert manglende felt
+        for field_name in product.missing_fields:
+            # Tilføj én række pr. felt
+            self._session.add(ValidationIssueRow(product_id=pid, field_name=field_name, kind="MISSING"))
+
         # Ændringsloggen: tilføj KUN nye rækker (loggen må aldrig omskrives)
-        known_ids = {e.entry_id for e in row.change_log}
+        known_ids = set(self._session.scalars(select(ChangeLogEntryRow.entry_id).where(ChangeLogEntryRow.product_id == pid)).all())
         # Gå domænets log igennem
         for entry in product.change_log:
             # Spring over hvis den allerede er gemt
             if entry.entry_id in known_ids:
                 # Næste
                 continue
-            # Tilføj ny række
-            row.change_log.append(
+            # Tilføj den nye række
+            self._session.add(
                 ChangeLogEntryRow(
                     # Id
                     entry_id=entry.entry_id,
+                    # Produkt
+                    product_id=pid,
                     # Hvem
                     changed_by=entry.changed_by,
                     # Hvornår
@@ -116,59 +184,101 @@ class SqlProductRepository(ProductRepository):
                     reason=entry.reason,
                 )
             )
+
         # Læg aggregatets nye events i outboxen - i SAMME transaktion
-        add_events_to_outbox(self._session, MODULE_NAME, product.pull_events())
+        add_events_to_outbox(self._session, product.pull_events())
 
     def delete(self, product: Product) -> None:
         """Sletter produktet og gemmer dets events (ProductDataDeleted) i outboxen - i samme transaktion."""
-        # Find rækken
-        row = self._session.get(ProductRow, product.product_id)
-        # Slet den; stykliste, synkroniseringsstatus og ændringslog slettes med (cascade i orm.py)
-        if row is not None:
-            # DELETE FROM pim_product ... (og de tilhørende rækker)
-            self._session.delete(row)
-        # Læg eventet i outboxen, så sletningen kan spores og andre moduler kan rydde op
-        add_events_to_outbox(self._session, MODULE_NAME, product.pull_events())
+        # Produktets id
+        pid = product.product_id
+        # Slet de tilhørende rækker først (så fremmednøglerne ikke driller)
+        for model in (BomLineRow, SyncStatusRow, ValidationIssueRow, ChangeLogEntryRow):
+            # DELETE FROM <tabel> WHERE product_id = :id
+            self._session.execute(delete(model).where(model.product_id == pid))
+        # Slet selve produktet
+        self._session.execute(delete(ProductRow).where(ProductRow.product_id == pid))
+        # Læg eventet i outboxen, så sletningen kan spores og andre dele kan rydde op
+        add_events_to_outbox(self._session, product.pull_events())
 
     def find_by_id(self, product_id: str) -> Product | None:
         """Henter et produkt ud fra id."""
         # Slå rækken op på primærnøglen
         row = self._session.get(ProductRow, product_id)
-        # Oversæt til domæneobjekt (eller None)
-        return self._to_domain(row) if row else None
+        # Findes den ikke, er der intet at returnere
+        if row is None:
+            # None
+            return None
+        # Hent de tilhørende rækker og oversæt til et domæneobjekt
+        return self._to_domain(row, self._load_children([product_id]))
 
     def find_by_sku(self, sku: str) -> Product | None:
         """Henter et produkt ud fra SKU."""
-        # SELECT * FROM pim_product WHERE sku = :sku
+        # SELECT * FROM product WHERE sku = :sku
         row = self._session.scalar(select(ProductRow).where(ProductRow.sku == sku))
-        # Oversæt til domæneobjekt (eller None)
-        return self._to_domain(row) if row else None
+        # Findes den ikke, er der intet at returnere
+        if row is None:
+            # None
+            return None
+        # Oversæt til domæneobjekt
+        return self._to_domain(row, self._load_children([row.product_id]))
 
     def find_all_skus(self) -> list[str]:
         """Returnerer alle SKU'er."""
-        # SELECT sku FROM pim_product
+        # SELECT sku FROM product
         return list(self._session.scalars(select(ProductRow.sku)).all())
 
     def list_all(self) -> list[Product]:
         """Returnerer alle produkter sorteret efter SKU."""
-        # SELECT * FROM pim_product ORDER BY sku
+        # SELECT * FROM product ORDER BY sku
         rows = self._session.scalars(select(ProductRow).order_by(ProductRow.sku)).all()
+        # Hent alle tilhørende rækker på én gang (hurtigere end at hente dem for hvert produkt)
+        children = self._load_children([r.product_id for r in rows])
         # Oversæt hver række
-        return [self._to_domain(r) for r in rows]
+        return [self._to_domain(r, children) for r in rows]
+
+    def _load_children(self, product_ids: list[str]) -> dict:
+        """Henter styklister, status, manglende felter og ændringslog for de angivne produkter."""
+        # Hvis der ikke er nogen produkter, er der intet at hente
+        if not product_ids:
+            # Tomme resultater
+            return {"bom": {}, "sync": {}, "issues": {}, "log": {}}
+        # Samlingen der skal returneres
+        result: dict = {"bom": {}, "sync": {}, "issues": {}, "log": {}}
+        # Styklisten sorteret efter linjenummer
+        for r in self._session.scalars(select(BomLineRow).where(BomLineRow.product_id.in_(product_ids)).order_by(BomLineRow.line_no)):
+            # Læg linjen i produktets liste
+            result["bom"].setdefault(r.product_id, []).append(r)
+        # Synkroniseringsstatus
+        for r in self._session.scalars(select(SyncStatusRow).where(SyncStatusRow.product_id.in_(product_ids))):
+            # Læg status i produktets liste
+            result["sync"].setdefault(r.product_id, []).append(r)
+        # Manglende felter sorteret efter navn
+        for r in self._session.scalars(select(ValidationIssueRow).where(ValidationIssueRow.product_id.in_(product_ids)).order_by(ValidationIssueRow.field_name)):
+            # Læg feltet i produktets liste
+            result["issues"].setdefault(r.product_id, []).append(r)
+        # Ændringsloggen sorteret efter tidspunkt
+        for r in self._session.scalars(select(ChangeLogEntryRow).where(ChangeLogEntryRow.product_id.in_(product_ids)).order_by(ChangeLogEntryRow.changed_at)):
+            # Læg ændringen i produktets liste
+            result["log"].setdefault(r.product_id, []).append(r)
+        # Returnér alle samlingerne
+        return result
 
     @staticmethod
-    def _to_domain(row: ProductRow) -> Product:
+    def _to_domain(row: ProductRow, children: dict) -> Product:
         """Oversætter databaserækker til et Product-aggregat."""
+        # Produktets id
+        pid = row.product_id
         # Start med standardstatus for alle systemer
         statuses = {system: SyncStatus(system=system) for system in SyncSystem}
         # Overskriv med det der står i databasen
-        for s in row.sync_statuses:
-            # Lav value object ud fra rækken
+        for s in children["sync"].get(pid, []):
+            # Lav værdiobjekt ud fra rækken
             statuses[SyncSystem(s.system)] = SyncStatus(
                 # System
                 system=SyncSystem(s.system),
-                # Status
-                state=SyncState(s.state),
+                # Status (oversat til domænets navn)
+                state=SYNC_FROM_DB[s.state],
                 # Tidspunkt (med UTC sikret)
                 last_attempt_at=as_utc(s.last_attempt_at),
                 # Antal fejl
@@ -179,25 +289,25 @@ class SqlProductRepository(ProductRepository):
         # Byg selve produktet
         return Product(
             # Id
-            product_id=row.product_id,
-            # SKU som value object
+            product_id=pid,
+            # SKU som værdiobjekt
             sku=Sku(row.sku),
             # Navn
-            name=row.name,
-            # Leverandør
-            supplier_id=row.supplier_id,
+            name=row.product_name,
+            # Leverandør (UUID)
+            supplier_id=str(row.supplier_id),
             # Land
             origin_country=row.origin_country,
             # Toldkode
             customs_code=row.customs_code,
-            # BOM-linjer som value objects
-            bom=[BomLine(material=b.material, quantity=b.quantity, unit=b.unit) for b in row.bom_lines],
-            # Deadline (med UTC sikret)
-            edit_deadline=as_utc(row.edit_deadline),
-            # Status
-            validation_status=ValidationStatus(row.validation_status),
-            # Manglende felter: split teksten ved komma (tom tekst giver tom liste)
-            missing_fields=[f for f in row.missing_fields.split(",") if f],
+            # Styklisten som værdiobjekter
+            bom=[BomLine(material=b.material, quantity=b.quantity, unit=b.unit) for b in children["bom"].get(pid, [])],
+            # Deadline (dato omregnet til tidspunkt)
+            edit_deadline=date_to_deadline(row.edit_deadline),
+            # Valideringsstatus (oversat til domænets navn)
+            validation_status=VALIDATION_FROM_DB[row.validation_status],
+            # Manglende felter
+            missing_fields=[i.field_name for i in children["issues"].get(pid, [])],
             # Synkroniseringsstatus
             sync_statuses=statuses,
             # Ændringslog som entiteter
@@ -218,8 +328,8 @@ class SqlProductRepository(ProductRepository):
                     # Årsag
                     reason=e.reason,
                 )
-                # For hver række i loggen
-                for e in row.change_log
+                # For hver ændring
+                for e in children["log"].get(pid, [])
             ],
         )
 
@@ -227,7 +337,7 @@ class SqlProductRepository(ProductRepository):
 class SqlUnitOfWork(UnitOfWork):
     """Én databasetransaktion. Produkt og outbox-events gemmes sammen ved commit()."""
 
-    # Opretter UnitOfWork med en fabrik, der kan åbne nye databasesessioner
+    # Gem fabrikken, som laver nye sessioner
     def __init__(self, session_factory: sessionmaker) -> None:
         # Gem fabrikken
         self._session_factory = session_factory

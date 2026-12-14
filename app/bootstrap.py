@@ -36,7 +36,6 @@ from app.shared.database import create_db_engine, create_session_factory, create
 # Outbox og event-bus
 from app.shared.outbox import EventBus, OutboxRelay
 # Supplier Collaboration-stubben
-from app.supplier_collaboration.listener import SupplierCollaborationListener
 
 
 @dataclass
@@ -65,8 +64,6 @@ class Container:
     queries: ProductQueries
     # Outbox-relay
     relay: OutboxRelay
-    # Supplier Collaboration
-    supplier_collaboration: SupplierCollaborationListener
 
 
 def build_container(
@@ -108,8 +105,6 @@ def build_container(
     delete = DeleteProductDataHandler(uow_factory)
     # Synkronisering med de to adaptere (anti-corruption layer)
     sync = SyncProductDataHandler(uow_factory, [AxAdapter(ax), ProductToolAdapter(product_tool)])
-    # Supplier Collaboration-stub
-    supplier_collaboration = SupplierCollaborationListener(session_factory)
 
     # Opret event-bussen
     bus = EventBus()
@@ -121,10 +116,6 @@ def build_container(
     bus.subscribe("ProductDataValidated", sync.on_validated)
     # Policy: når synkronisering fejler -> prøv igen (op til 3 gange)
     bus.subscribe("SyncFailed", sync.on_sync_failed)
-    # Supplier Collaboration lytter på manglende information (og kontakter leverandøren)
-    bus.subscribe("ValidationFailed", supplier_collaboration.on_validation_failed)
-    # Policy: når et produkt slettes -> Supplier Collaboration fjerner sine anmodninger om det
-    bus.subscribe("ProductDataDeleted", supplier_collaboration.on_product_deleted)
     # Policy: når et produkt slettes -> fjern det også fra AX og Product Tool
     bus.subscribe("ProductDataDeleted", sync.on_deleted)
 
@@ -152,6 +143,4 @@ def build_container(
         queries=ProductQueries(uow_factory, session_factory),
         # Relay der sender outbox-events ud på bussen
         relay=OutboxRelay(session_factory, bus),
-        # Supplier Collaboration
-        supplier_collaboration=supplier_collaboration,
     )

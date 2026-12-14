@@ -140,11 +140,11 @@ def run_relay(request: Request) -> dict:
     return {"published": request.app.state.container.relay.publish_pending()}
 
 
-@app.get("/supplier-collaboration/requests", tags=["Supplier Collaboration (stub)"])
+@app.get("/supplier-collaboration/requests", tags=["Leverandøranmodninger"])
 def supplier_requests(request: Request) -> list[dict]:
-    """Informationsanmodninger oprettet ud fra ValidationFailed-events."""
-    # Hent listen
-    return request.app.state.container.supplier_collaboration.list_requests()
+    """Leverandøranmodninger: produkter der mangler information (udledt af valideringen)."""
+    # Hent listen fra læse-forespørgslerne
+    return request.app.state.container.queries.list_supplier_requests()
 
 
 @app.get("/legacy/ax", tags=["Simulerede legacy-systemer"])

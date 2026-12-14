@@ -73,6 +73,9 @@ class BomLine:
             # Kast fejl
             raise InvalidBomLine(f"Mængden for '{self.material}' skal være større end 0")
         # Enheden skal være en af de tilladte
+        if len(self.material) > 200:
+            # Materialet må højst være 200 tegn (skemaet)
+            raise InvalidBomLine("Materialets navn må højst være 200 tegn")
         if self.unit not in ALLOWED_UNITS:
             # Kast fejl med listen af gyldige enheder
             raise InvalidBomLine(f"Enheden '{self.unit}' er ikke tilladt. Brug en af: {sorted(ALLOWED_UNITS)}")
@@ -96,7 +99,7 @@ class SyncState(str, Enum):
     """Resultatet af seneste synkronisering."""
 
     # Endnu ikke forsøgt
-    NOT_SYNCED = "NOT_SYNCED"
+    NOT_SYNCED = "PENDING"
     # Seneste forsøg lykkedes
     SUCCEEDED = "SUCCEEDED"
     # Seneste forsøg fejlede

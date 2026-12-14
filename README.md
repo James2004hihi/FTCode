@@ -10,7 +10,7 @@ Når et produkt er registreret, gør programmet resten selv:
 1. **Tjekker oplysningerne.** Mangler der fx en toldkode, bliver produktet markeret som "Mangler information".
 2. **Sender produktet videre** til de to andre systemer, **AX** og **Product Tool**, så ingen skal taste det
    ind flere gange.
-3. **Giver leverandøren besked**, hvis der mangler noget.
+3. **Laver en leverandøranmodning**, hvis der mangler noget, så man kan se, hvad leverandøren skal sende.
 4. **Husker alle ændringer:** hvem der har rettet hvad, hvornår og hvorfor.
 
 AX og Product Tool er i dette program **simulerede**. Det er små "falske" udgaver, der kun findes, mens
@@ -45,7 +45,7 @@ docker compose stop
 ```
 
 Programmet starter automatisk igen, næste gang Docker Desktop starter. Data går ikke tabt, når programmet
-stoppes.
+stoppes, fordi de ligger i databasen i skyen.
 
 ---
 
@@ -79,9 +79,9 @@ direkte (knappen "Try it out").
  2. Programmet tjekker oplysningerne
           │
           ├── Alt er i orden ──────► 3. Sendes til AX og Product Tool
-          │                              (fejler det, prøver programmet igen op til 3 gange)
+          │                              (fejler det, prøver programmet igen)
           │
-          └── Noget mangler ───────► 3. Leverandøren får en anmodning om de manglende oplysninger
+          └── Noget mangler ───────► 3. Der laves en leverandøranmodning om de manglende oplysninger
 ```
 
 Trin 2 og 3 sker af sig selv lige efter trin 1. Det tager under et sekund.
@@ -101,7 +101,7 @@ oplysningerne igen og sender dem videre igen. Rettelsen kan ses i **ændringslog
 
 Er et produkt registreret ved en fejl, kan det slettes: klik på produktet → **Slet produkt** → skriv en
 årsag → bekræft. Produktet fjernes også fra AX og Product Tool, og eventuelle leverandøranmodninger om det
-slettes. Hvem der slettede hvad og hvorfor kan ses på dashboardet under **Senest slettede produkter**.
+forsvinder med det. Hvem der slettede hvad og hvorfor kan ses på dashboardet under **Senest slettede produkter**.
 
 ### Regler programmet håndhæver
 
@@ -109,12 +109,25 @@ slettes. Hvem der slettede hvad og hvorfor kan ses på dashboardet under **Senes
 |-------|-------------------------------|
 | SKU skal være præcis 7 cifre | Produktet bliver ikke gemt |
 | Samme SKU må kun findes én gang | Produktet bliver ikke gemt |
-| Et komplet produkt har navn, landekode (2 bogstaver), toldkode (6-10 cifre) og mindst ét materiale | Produktet markeres "Mangler information", og leverandøren får besked |
+| Oprindelsesland skal være en landekode med 2 bogstaver (fx `DK`, `CN`) | Forespørgslen afvises (422) |
+| Toldkode skal være 6–10 cifre | Forespørgslen afvises (422) |
+| Et komplet produkt har navn, landekode, toldkode og mindst ét materiale | Produktet markeres "Mangler information", og der laves en leverandøranmodning |
 | Kun komplette produkter sendes til AX og Product Tool | Produktet bliver ikke sendt |
 | Rettelser og sletninger kræver en årsag | Handlingen afvises |
 | Efter **redigeringsdeadline** (30 dage efter registrering) kræver rettelser og sletninger "udvidede rettigheder" | Handlingen afvises, medmindre feltet "udvidede rettigheder" er sat |
 | Materialer skal have en mængde over 0 og en gyldig enhed (g, kg, pcs, m, cm, ml, l) | Produktet bliver ikke gemt |
 | SKU kan ikke rettes | Handlingen afvises |
+
+### Statusord
+
+| I databasen | På siden |
+|-------------|----------|
+| `VALID` | Valideret |
+| `NOT_VALIDATED` | Afventer |
+| `INVALID` | Mangler information |
+| `PENDING` (synkronisering) | Ikke synkroniseret |
+| `SUCCEEDED` (synkronisering) | Synkroniseret |
+| `FAILED` (synkronisering) | Fejlet |
 
 ---
 
@@ -142,14 +155,26 @@ linjen `DATABASE_URL_UNPOOLED` i `.env.local`. Den har formen
 
 ### Tabellerne i databasen
 
+Tabellerne ligger i skemaet **`pim`**. Strukturen er beskrevet i filen
+[db/pim_schema.sql](db/pim_schema.sql). Programmet opretter skemaet selv, hvis det mangler.
+
 | Tabel | Indhold |
 |-------|---------|
-| `pim_product` | Ét produkt pr. række: SKU, navn, leverandør, land, toldkode, status |
-| `pim_bom_line` | Styklisten: materialerne i hvert produkt |
-| `pim_sync_status` | Om produktet er sendt til AX og Product Tool, og om det gik godt |
-| `pim_change_log_entry` | Ændringsloggen: hvem rettede hvad, hvornår og hvorfor |
-| `sc_information_request` | Anmodninger til leverandører om manglende oplysninger |
+| `product` | Ét produkt pr. række: SKU, navn, leverandør, land, toldkode, status og deadline |
+| `bom_line` | Styklisten: materialerne i hvert produkt, nummereret med `line_no` |
+| `validation_issue` | Hvilke felter der mangler, når et produkt har status "Mangler information" |
+| `sync_status` | Om produktet er sendt til AX og Product Tool, hvor mange forsøg der har været, og sidste fejl |
+| `change_log_entry` | Ændringsloggen: hvem rettede hvad, hvornår og hvorfor |
 | `outbox_event` | "Udbakken" med alle beskeder (events), også dem om slettede produkter |
+| `risk_assessment` | Gemmer risikoscorer. Endnu ikke i brug af programmet |
+
+**Leverandører:** Leverandøren gemmes som et UUID (et lange ID), ikke som et navn som `SUP-NINGBO-01`. Det
+samme leverandørnavn giver altid det samme UUID. Navnet kan ikke læses tilbage fra databasen.
+
+**Leverandøranmodninger** har ingen egen tabel. De findes ud fra de produkter, der har status "Mangler
+information", og den seneste "ValidationFailed"-besked om hvert produkt.
+
+**Deadline:** Redigeringsdeadline gemmes som en dato. Den er gyldig til kl. 23:59:59 UTC den dato.
 
 **Vigtigt:** Lad kun én person ad gangen køre programmet. Kører to personer det samtidig, kan de to
 programmer komme til at behandle de samme beskeder på samme tid. Neon sætter databasen på pause efter
@@ -168,7 +193,7 @@ FTCode/
 │   ├── main.py                   Starter programmet og hjemmesiden
 │   ├── bootstrap.py              Samler alle delene og bestemmer, hvem der reagerer på hvilke beskeder
 │   │
-│   ├── pim/                      Produktdata (hovedparten af programmet)
+│   ├── pim/                      Produktdata (hele programmet)
 │   │   ├── domain/               REGLERNE: hvad et produkt er, og hvad man må og ikke må
 │   │   │   ├── product.py          Produktet og alle reglerne for det
 │   │   │   ├── value_objects.py    Små byggesten: SKU, materiale-linje, synkroniseringsstatus
@@ -179,7 +204,7 @@ FTCode/
 │   │   ├── application/          STYRINGEN: udfører en handling trin for trin
 │   │   │   ├── commands.py         Beskrivelse af handlingerne (registrér, ret, slet)
 │   │   │   ├── handlers.py         Udfører handlingerne
-│   │   │   ├── queries.py          Henter data til hjemmesiden og dashboardet
+│   │   │   ├── queries.py          Henter data til hjemmesiden, dashboardet og leverandøranmodninger
 │   │   │   └── ports.py            Beskriver hvad databasen og AX/Product Tool skal kunne
 │   │   ├── infrastructure/       FORBINDELSERNE til omverdenen
 │   │   │   ├── orm.py              Hvordan tabellerne i databasen ser ud
@@ -187,10 +212,9 @@ FTCode/
 │   │   │   └── legacy_adapters.py  Oversætter til AX's og Product Tools egne feltnavne
 │   │   └── api.py                Adresserne hjemmesiden kalder (fx "registrér produkt")
 │   │
-│   ├── supplier_collaboration/   Leverandøranmodninger (opretter og fjerner dem)
 │   ├── legacy_simulators/        De simulerede AX og Product Tool
 │   ├── shared/                   Fælles værktøjer
-│   │   ├── database.py             Forbindelsen til databasen (læser .env.local)
+│   │   ├── database.py             Forbindelsen til databasen og oprettelse af skemaet
 │   │   ├── outbox.py               "Udbakken" og relay'en, der sender beskeder videre
 │   │   ├── events.py               Fælles opbygning af beskeder
 │   │   └── clock.py                Tidspunkter
@@ -199,6 +223,7 @@ FTCode/
 │       ├── style.css               Farver og layout
 │       └── app.js                  Henter data og viser dem på siden
 │
+├── db/pim_schema.sql             Databasens struktur (skemaet pim)
 ├── data/eksempel_produkter.csv   45 eksempelprodukter (kan åbnes i Excel)
 ├── scripts/
 │   ├── seed_via_api.py             Lægger eksempelprodukterne ind via det kørende program
@@ -220,8 +245,8 @@ handling udføres. Til sidst viser [app/bootstrap.py](app/bootstrap.py), hvordan
   og de kan ikke omgås.
 - **Forbindelserne** (`infrastructure`) er de eneste, der ved, hvordan databasen og AX/Product Tool ser ud.
   Ændrer AX sine feltnavne, skal kun én fil rettes.
-- **Modulerne** `pim` og `supplier_collaboration` taler kun sammen via beskeder. De kender ikke hinandens
-  indre, så det ene kan ændres uden at ødelægge det andet.
+- **Beskederne** (events) er den eneste måde, de forskellige dele af programmet taler sammen på. De kender
+  ikke hinandens indre, så det ene kan ændres uden at ødelægge det andet.
 
 ### AX og Product Tool bruger andre feltnavne
 
@@ -240,7 +265,7 @@ Programmet oversætter selv:
 
 ## Tests
 
-Programmet har 30 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
+Programmet har 31 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
 Product Tool, inklusiv rettelser, sletninger og hvad der sker, når Product Tool er nede.
 
 Testene bruger deres egen midlertidige database, så de rører aldrig de rigtige data. Kør dem sådan:
@@ -251,8 +276,6 @@ source .venv/bin/activate
 pip install -r requirements.txt
 pytest -v
 ```
-
-Testene kører også automatisk på GitHub, hver gang der lægges ny kode op.
 
 ---
 

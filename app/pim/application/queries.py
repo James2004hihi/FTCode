@@ -133,6 +133,59 @@ class ProductQueries:
                 for e in product.change_log
             ]
 
+    def list_supplier_requests(self) -> list[dict]:
+        """Leverandøranmodninger: de produkter der stadig mangler information.
+
+        Der er ingen egen tabel til dem. En anmodning er et produkt, der er ugyldigt
+        (INVALID), og tidspunktet er seneste ValidationFailed-event for produktet.
+        Slettes produktet, forsvinder anmodningen automatisk.
+        """
+        # Hent alle produkter og find dem, der mangler information
+        with self._uow_factory() as uow:
+            # Alle produkter
+            products = uow.products.list_all()
+        # Produkter med status INVALID, samlet på id
+        invalid = {p.product_id: p for p in products if p.validation_status == ValidationStatus.FAILED}
+        # Ingen ugyldige produkter -> ingen anmodninger
+        if not invalid:
+            # Tom liste
+            return []
+        # Hent de seneste ValidationFailed-events (nyeste først)
+        with self._session_factory() as session:
+            # Events fra outboxen
+            events = latest_events(session, "ValidationFailed", limit=1000)
+        # Hvilke produkter vi allerede har en anmodning for
+        seen: set[str] = set()
+        # Resultatet
+        requests: list[dict] = []
+        # Gå events igennem (nyeste først)
+        for event in events:
+            # Produktets id i eventet
+            pid = event["product_id"]
+            # Kun ugyldige produkter, og kun første (seneste) gang for hvert produkt
+            if pid in invalid and pid not in seen:
+                # Markér som set
+                seen.add(pid)
+                # Produktet
+                product = invalid[pid]
+                # Tilføj anmodningen
+                requests.append(
+                    {
+                        # Produktets id
+                        "product_id": pid,
+                        # SKU
+                        "sku": str(product.sku),
+                        # Leverandør
+                        "supplier_id": product.supplier_id,
+                        # Det der mangler
+                        "missing_fields": product.missing_fields,
+                        # Hvornår anmodningen opstod
+                        "created_at": event["occurred_at"],
+                    }
+                )
+        # Returnér listen
+        return requests
+
     def dashboard(self) -> dict:
         """Samlet overblik: status, synkronisering, risiko og ventende events (observability)."""
         # Åbn en transaktion

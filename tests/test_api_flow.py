@@ -12,7 +12,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 # Byg-funktionen
-from app.bootstrap import build_container
 # Selve FastAPI-app'en
 from app.main import app
 # Tid
@@ -61,7 +60,7 @@ def test_registrering_valideres_og_synkroniseres_automatisk(client):
     # Hent produktet (baggrundsopgaven med outbox-relay'en er kørt i TestClient)
     product = client.get(f"/products/{product_id}").json()
     # Det er valideret
-    assert product["validation_status"] == "VALIDATED"
+    assert product["validation_status"] == "VALID"
     # Synkroniseret til AX
     assert product["sync_status"]["AX"]["state"] == "SUCCEEDED"
     # Synkroniseret til Product Tool
@@ -72,8 +71,8 @@ def test_registrering_valideres_og_synkroniseres_automatisk(client):
     assert client.get("/legacy/product-tool").json()["1000001"]["hs_code"] == "94054990"
 
 
-def test_manglende_information_sendes_til_supplier_collaboration(client):
-    """ValidationFailed når frem til Supplier Collaboration via outboxen."""
+def test_manglende_information_giver_leverandoeranmodning(client):
+    """ValidationFailed giver en leverandøranmodning via outboxen."""
     # Produkt uden toldkode
     incomplete = {**COMPLETE, "customs_code": None}
     # Registrér
@@ -81,9 +80,9 @@ def test_manglende_information_sendes_til_supplier_collaboration(client):
     # Hent produktet
     product = client.get(f"/products/{product_id}").json()
     # Valideringen er fejlet
-    assert product["validation_status"] == "FAILED"
+    assert product["validation_status"] == "INVALID"
     # Det er IKKE sendt til AX
-    assert product["sync_status"]["AX"]["state"] == "NOT_SYNCED"
+    assert product["sync_status"]["AX"]["state"] == "PENDING"
     # Supplier Collaboration har fået en anmodning
     requests = client.get("/supplier-collaboration/requests").json()
     # Én anmodning om toldkoden
@@ -259,15 +258,24 @@ def test_hjemmesiden_vises(client):
     assert client.get("/static/style.css").status_code == 200
 
 
-def test_samme_event_to_gange_giver_kun_en_anmodning(tmp_path):
-    """At-least-once levering: listeneren er idempotent."""
-    # Byg en container direkte (uden API)
-    container = build_container(database_url=f"sqlite:///{tmp_path / 'idem.db'}")
-    # Et ValidationFailed-payload
-    payload = {"product_id": "p1", "sku": "1000001", "supplier_id": "SUP-1", "missing_fields": ["name"]}
-    # Lever eventet første gang
-    container.supplier_collaboration.on_validation_failed("event-1", payload)
-    # Lever SAMME event igen (som hvis relay'en gik ned før den nåede at markere det)
-    container.supplier_collaboration.on_validation_failed("event-1", payload)
-    # Der er stadig kun én anmodning
-    assert len(container.supplier_collaboration.list_requests()) == 1
+def test_ugyldig_landekode_afvises_for_at_databasen_kan_gemme_den(client):
+    """Databasen kræver en landekode med to bogstaver, så andre værdier afvises med 422."""
+    # Landekode med tre bogstaver
+    response = client.post("/products", json={**COMPLETE, "origin_country": "CHN"})
+    # 422 Unprocessable
+    assert response.status_code == 422
+    # Produktet er ikke gemt
+    assert client.get("/products").json() == []
+
+
+def test_samme_leverandoer_giver_samme_uuid_og_skemaets_statusnavne(client):
+    """Leverandørkoden gemmes som et fast UUID, og statusnavnene følger skemafilen."""
+    # Registrér to produkter fra samme leverandør
+    first = client.post("/products", json=COMPLETE).json()["product_id"]
+    second = client.post("/products", json={**COMPLETE, "sku": "1000002"}).json()["product_id"]
+    # Produkterne viser samme leverandør-UUID
+    assert client.get(f"/products/{first}").json()["supplier_id"] == client.get(f"/products/{second}").json()["supplier_id"]
+    # Det er et UUID, og ikke koden
+    assert client.get(f"/products/{first}").json()["supplier_id"] != COMPLETE["supplier_id"]
+    # Valideret produkt har status VALID
+    assert client.get(f"/products/{first}").json()["validation_status"] == "VALID"

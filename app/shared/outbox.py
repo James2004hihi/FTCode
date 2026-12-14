@@ -12,22 +12,24 @@ Konsekvens: Et event kan i sjældne tilfælde blive leveret mere end én gang
 (at-least-once). Derfor skal de modtagende handlers kunne tåle dubletter.
 """
 
-# logging bruges til at skrive hvad der sker (observability)
+# logging bruges til at skrive hvad der sker
 import logging
-# threading bruges til en lås, så kun én relay kører ad gangen
-import threading
 # defaultdict er en dictionary der automatisk opretter en tom liste for nye nøgler
 from collections import defaultdict
+# threading bruges til en lås, så kun én relay kører ad gangen
+import threading
 # Callable er typen for en funktion
 from typing import Callable
 
 # Kolonnetyper og funktioner fra SQLAlchemy
-from sqlalchemy import JSON, DateTime, Integer, String, func, select
+from sqlalchemy import JSON, DateTime, String, func, select
+# JSONB er den rigtige JSON-type i PostgreSQL (i SQLite bruges almindelig JSON)
+from sqlalchemy.dialects.postgresql import JSONB
 # Mapped og mapped_column bruges til at definere kolonner; Session er en database-session
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
-# Fælles basisklasse for tabeller
-from app.shared.database import Base
+# Fælles basisklasse for tabeller, skemanavnet og UUID-kolonnetypen
+from app.shared.database import PIM_SCHEMA, UUID_COLUMN, Base
 # Basisklassen for events
 from app.shared.events import DomainEvent
 # Hjælpefunktion til UTC-tid
@@ -41,48 +43,48 @@ Subscriber = Callable[[str, dict], None]
 
 
 class OutboxEventRow(Base):
-    """Tabellen 'outbox_event': events der venter på at blive sendt videre."""
+    """Tabellen pim.outbox_event: events der venter på at blive sendt videre (samme som i skemafilen)."""
 
     # Navnet på tabellen i databasen
     __tablename__ = "outbox_event"
+    # Tabellen ligger i skemaet pim
+    __table_args__ = {"schema": PIM_SCHEMA}
 
-    # Fortløbende nummer; bruges til at sende events i den rækkefølge de skete
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    # Eventets unikke id (unique=True sikrer at samme event ikke gemmes to gange)
-    event_id: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
-    # Hvilket modul der udsendte eventet, fx "pim"
-    module: Mapped[str] = mapped_column(String(50), nullable=False)
+    # Eventets unikke id (samme event kan derfor ikke gemmes to gange)
+    event_id: Mapped[str] = mapped_column(UUID_COLUMN, primary_key=True)
+    # Produktet eventet handler om
+    aggregate_id: Mapped[str] = mapped_column(UUID_COLUMN, nullable=False)
     # Eventets navn, fx "ValidationFailed"
-    event_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(50), nullable=False)
     # Eventets data gemt som JSON
-    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSONB().with_variant(JSON(), "sqlite"), nullable=False)
     # Hvornår eventet skete
     occurred_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
     # Hvornår eventet blev sendt videre; None betyder "venter stadig"
     published_at: Mapped[object | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Antal mislykkede forsøg på at sende eventet videre
-    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
-def add_events_to_outbox(session: Session, module: str, events: list[DomainEvent]) -> None:
+def add_events_to_outbox(session: Session, events: list[DomainEvent]) -> None:
     """Lægger events i outboxen. Kaldes i SAMME transaktion som aggregatet gemmes."""
     # Gå alle events igennem
     for event in events:
+        # Eventets data (én gang, så vi kan hente produkt-id fra den)
+        data = event.payload()
         # Opret en ny række i outbox-tabellen og tilføj den til sessionen
         session.add(
             OutboxEventRow(
                 # Eventets unikke id
                 event_id=event.event_id,
-                # Modulet der udsendte det
-                module=module,
+                # Produktet eventet handler om
+                aggregate_id=data["product_id"],
                 # Eventets navn
                 event_type=event.event_type,
                 # Eventets data
-                payload=event.payload(),
+                payload=data,
                 # Tidspunktet
                 occurred_at=event.occurred_at,
-                # Antal forsøg starter på 0
-                attempts=0,
+                # Ikke publiceret endnu
+                published_at=None,
             )
         )
 
@@ -95,9 +97,9 @@ def count_pending(session: Session) -> int:
 
 def latest_events(session: Session, event_type: str, limit: int = 20) -> list[dict]:
     """Henter de nyeste events af én type, fx "ProductDataDeleted" (bruges på dashboardet)."""
-    # SELECT * FROM outbox_event WHERE event_type = :type ORDER BY id DESC LIMIT :limit
+    # SELECT * FROM outbox_event WHERE event_type = :type ORDER BY occurred_at DESC LIMIT :limit
     rows = session.scalars(
-        select(OutboxEventRow).where(OutboxEventRow.event_type == event_type).order_by(OutboxEventRow.id.desc()).limit(limit)
+        select(OutboxEventRow).where(OutboxEventRow.event_type == event_type).order_by(OutboxEventRow.occurred_at.desc()).limit(limit)
     ).all()
     # Returnér tidspunkt og data for hvert event
     return [{"occurred_at": r.occurred_at.isoformat(), **r.payload} for r in rows]
@@ -132,10 +134,7 @@ class EventBus:
 class OutboxRelay:
     """Læser outboxen og sender ventende events videre via EventBus."""
 
-    # Efter så mange mislykkede forsøg opgives et event (det logges som fejl)
-    MAX_ATTEMPTS = 5
-
-    # Opretter relay'en med adgang til databasen og bussen, som events sendes ud på
+    # Opretter relay'en med adgang til databasen og til bussen
     def __init__(self, session_factory: sessionmaker, bus: EventBus) -> None:
         # Gem fabrikken så vi kan åbne nye sessioner
         self._session_factory = session_factory
@@ -172,66 +171,47 @@ class OutboxRelay:
         """Sender de events, der venter lige nu."""
         # Åbn en session for at finde ventende events
         with self._session_factory() as session:
-            # Find events der ikke er publiceret og ikke har brugt alle forsøg, ældste først
+            # Find events der ikke er publiceret, ældste først
             rows = session.scalars(
                 select(OutboxEventRow)
                 # Kun ikke-publicerede
                 .where(OutboxEventRow.published_at.is_(None))
-                # Kun dem der ikke er opgivet
-                .where(OutboxEventRow.attempts < self.MAX_ATTEMPTS)
-                # I den rækkefølge de blev gemt
-                .order_by(OutboxEventRow.id)
+                # I den rækkefølge de skete
+                .order_by(OutboxEventRow.occurred_at)
             ).all()
             # Gem kun de oplysninger vi skal bruge, så sessionen kan lukkes
-            pending = [(r.id, r.event_id, r.event_type, r.payload) for r in rows]
+            pending = [(r.event_id, r.event_type, r.payload) for r in rows]
 
         # Tæller for denne runde
         published = 0
         # Gå de ventende events igennem et ad gangen
-        for row_id, event_id, event_type, payload in pending:
+        for event_id, event_type, payload in pending:
             # Forsøg at sende eventet til modtagerne
             try:
                 # Skriv i loggen hvad der sendes
                 logger.info("Publicerer %s (%s)", event_type, event_id)
                 # Send eventet via bussen
                 self._bus.publish(event_type, event_id, payload)
-            # Hvis en modtager fejler, gemmes forsøget, og eventet prøves igen senere
+            # Hvis en modtager fejler, bliver eventet liggende og prøves igen ved næste kørsel
             except Exception:  # noqa: BLE001 - vi vil fange alle fejl her
                 # Skriv fejlen i loggen med hele stacktracen
                 logger.exception("Fejl ved publicering af %s (%s)", event_type, event_id)
-                # Registrér det mislykkede forsøg
-                self._mark_failed_attempt(row_id)
                 # Gå videre til næste event
                 continue
             # Lykkedes det, markeres eventet som publiceret
-            self._mark_published(row_id)
+            self._mark_published(event_id)
             # Tæl op
             published += 1
         # Returnér hvor mange der blev sendt i denne runde
         return published
 
-    def _mark_published(self, row_id: int) -> None:
+    def _mark_published(self, event_id: str) -> None:
         """Sætter published_at på et event, så det ikke sendes igen."""
         # Ny session til opdateringen
         with self._session_factory() as session:
             # Hent rækken
-            row = session.get(OutboxEventRow, row_id)
+            row = session.get(OutboxEventRow, event_id)
             # Sæt tidspunktet for publicering
             row.published_at = utcnow()
-            # Gem ændringen
-            session.commit()
-
-    def _mark_failed_attempt(self, row_id: int) -> None:
-        """Tæller antal forsøg op på et event, der fejlede."""
-        # Ny session til opdateringen
-        with self._session_factory() as session:
-            # Hent rækken
-            row = session.get(OutboxEventRow, row_id)
-            # Tæl forsøg op med 1
-            row.attempts += 1
-            # Hvis grænsen er nået, skrives det tydeligt i loggen
-            if row.attempts >= self.MAX_ATTEMPTS:
-                # Fejl-log så drift kan opdage problemet før brugerne gør
-                logger.error("Event %s opgivet efter %s forsøg", row.event_id, row.attempts)
             # Gem ændringen
             session.commit()

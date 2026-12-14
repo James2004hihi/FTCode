@@ -12,14 +12,23 @@ import os
 from pathlib import Path
 
 # create_engine laver forbindelsen til databasen
-from sqlalchemy import create_engine
+from sqlalchemy import String, create_engine
 # Engine er typen for en databaseforbindelse
 from sqlalchemy.engine import Engine
+# UUID-typen i PostgreSQL
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 # DeclarativeBase er basisklassen for tabeller; sessionmaker laver "sessioner" (en samtale med databasen)
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 # Filen med Neon-forbindelsen (i projektmappen, to niveauer over denne fil)
 ENV_LOCAL_PATH = Path(__file__).resolve().parent.parent.parent / ".env.local"
+# Skemafilen med hele strukturen for PIM (i mappen db i projektmappen)
+PIM_SCHEMA_FILE = Path(__file__).resolve().parent.parent.parent / "db" / "pim_schema.sql"
+# Skemaet alle PIM-tabeller ligger i
+PIM_SCHEMA = "pim"
+# UUID-kolonner: i PostgreSQL bruges den rigtige uuid-type, i SQLite (tests) bruges tekst.
+# as_uuid=False betyder at værdierne altid kommer ud som tekst, ligesom resten af koden forventer.
+UUID_COLUMN = String(36).with_variant(PG_UUID(as_uuid=False), "postgresql")
 
 
 class Base(DeclarativeBase):
@@ -70,6 +79,7 @@ def get_database_url() -> str:
 
 def create_db_engine(database_url: str) -> Engine:
     """Opretter forbindelsen til databasen."""
+    # Opret forbindelsen (det sker længere nede; her samler vi bare indstillingerne)
     # Ekstra indstillinger til forbindelsen
     connect_args = {}
     # SQLite kræver denne indstilling, når flere tråde (fx webserveren) bruger samme forbindelse
@@ -81,8 +91,14 @@ def create_db_engine(database_url: str) -> Engine:
     if database_url.startswith("postgresql") and "-pooler." in database_url:
         # None betyder: forbered aldrig forespørgsler på serveren
         connect_args["prepare_threshold"] = None
-    # Opret og returnér selve forbindelsen
-    return create_engine(database_url, connect_args=connect_args)
+    # Opret selve forbindelsen
+    engine = create_engine(database_url, connect_args=connect_args)
+    # SQLite kender ikke skemaer. Derfor fjernes skemanavnet "pim" når der bruges SQLite (fx i tests)
+    if database_url.startswith("sqlite"):
+        # Erstat skemaet med "intet skema"
+        engine = engine.execution_options(schema_translate_map={PIM_SCHEMA: None})
+    # Returnér forbindelsen
+    return engine
 
 
 def create_session_factory(engine: Engine) -> sessionmaker:
@@ -92,12 +108,27 @@ def create_session_factory(engine: Engine) -> sessionmaker:
 
 
 def create_tables(engine: Engine) -> None:
-    """Opretter alle tabeller i databasen, hvis de ikke allerede findes."""
+    """Opretter strukturen i databasen, hvis den ikke allerede findes."""
+    # I PostgreSQL bruges skemafilen db/pim_schema.sql, så databasen får præcis den struktur, der er beskrevet der
+    if engine.dialect.name == "postgresql":
+        # Tjek om skemaet pim allerede findes
+        with engine.begin() as connection:
+            # Spørg databasen om skemaet findes
+            exists = connection.exec_driver_sql(
+                "SELECT 1 FROM information_schema.schemata WHERE schema_name = %(name)s", {"name": PIM_SCHEMA}
+            ).first()
+        # Findes skemaet ikke, køres hele skemafilen
+        if exists is None:
+            # Læs filen
+            script = PIM_SCHEMA_FILE.read_text(encoding="utf-8")
+            # Kør alle sætningerne i filen i én transaktion
+            with engine.begin() as connection:
+                connection.exec_driver_sql(script)
+        # Færdig for PostgreSQL
+        return
     # Importerne her sørger for at alle tabelklasser er "registreret" hos Base, før tabellerne oprettes
     import app.pim.infrastructure.orm  # noqa: F401  (PIM-tabeller)
     # Outbox-tabellen
     import app.shared.outbox  # noqa: F401
-    # Tabellen for Supplier Collaboration-stubben
-    import app.supplier_collaboration.listener  # noqa: F401
-    # create_all opretter kun tabeller, der mangler
+    # create_all opretter kun tabeller, der mangler (bruges i SQLite til tests)
     Base.metadata.create_all(engine)
