@@ -1,0 +1,25 @@
+# CI-pipeline: kører alle tests automatisk ved hvert push og pull request på GitHub
+name: CI
+
+# Hvornår pipelinen kører
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Kør på en Linux-maskine hos GitHub
+    runs-on: ubuntu-latest
+    steps:
+      # Hent koden
+      - uses: actions/checkout@v4
+      # Installér Python 3.12
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Installér afhængigheder
+      - run: pip install -r requirements.txt
+      # Kør testene
+      - run: pytest -v
+      # Tjek at Docker-imaget kan bygges
+      - run: docker build -t ft-pim .

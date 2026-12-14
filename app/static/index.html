@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<!-- Siden er på dansk -->
+<html lang="da">
+<head>
+  <!-- Tegnsæt, så æ, ø og å vises korrekt -->
+  <meta charset="UTF-8">
+  <!-- Gør siden pæn på mindre skærme -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- Titel i browserfanen -->
+  <title>PIM – Produktdata</title>
+  <!-- Stylesheet (udseende) -->
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- ===== Topbjælke med titel, navigation og brugernavn ===== -->
+  <header class="topbar">
+    <!-- Titel -->
+    <div class="brand">PIM <span>Product Information Management · MVP</span></div>
+    <!-- Navigationsknapper; data-tab fortæller JavaScript hvilken sektion der skal vises -->
+    <nav class="tabs">
+      <!-- Dashboard -->
+      <button data-tab="dashboard" class="active">Dashboard</button>
+      <!-- Produktliste -->
+      <button data-tab="products">Produkter</button>
+      <!-- Registrering -->
+      <button data-tab="register">Registrér produkt</button>
+      <!-- Leverandøranmodninger -->
+      <button data-tab="requests">Leverandøranmodninger</button>
+      <!-- AX og Product Tool -->
+      <button data-tab="legacy">AX &amp; Product Tool</button>
+    </nav>
+    <!-- Brugernavn; sendes med som "registered_by"/"changed_by" (i en rigtig løsning: login) -->
+    <label class="user">Bruger <input id="current-user" value="produktkoordinator"></label>
+  </header>
+
+  <main>
+    <!-- ===== Sektion: Dashboard ===== -->
+    <section id="tab-dashboard" class="tab active">
+      <!-- Overskrift og opdatér-knap -->
+      <div class="section-head"><h1>Dashboard</h1><button class="secondary" data-refresh="dashboard">Opdatér</button></div>
+      <!-- Nøgletal indsættes her af JavaScript -->
+      <div id="kpis" class="kpis"></div>
+      <!-- To kolonner: fejlede synkroniseringer og højeste risiko -->
+      <div class="grid-2">
+        <!-- Fejlede synkroniseringer -->
+        <div class="card"><h2>Fejlede synkroniseringer</h2><div id="failed-syncs"></div></div>
+        <!-- Produkter med højest risiko -->
+        <div class="card"><h2>Højeste risiko for fejl</h2><div id="highest-risk"></div></div>
+      </div>
+      <!-- Senest slettede produkter: hvem, hvornår og hvorfor (fra ProductDataDeleted-events) -->
+      <div class="card"><h2>Senest slettede produkter</h2><div id="recently-deleted"></div></div>
+    </section>
+
+    <!-- ===== Sektion: Produktliste ===== -->
+    <section id="tab-products" class="tab">
+      <!-- Overskrift og opdatér-knap -->
+      <div class="section-head"><h1>Produkter</h1><button class="secondary" data-refresh="products">Opdatér</button></div>
+      <!-- Tabellen indsættes her -->
+      <div class="card"><div id="product-table"></div></div>
+    </section>
+
+    <!-- ===== Sektion: Registrér produkt ===== -->
+    <section id="tab-register" class="tab">
+      <!-- Overskrift -->
+      <div class="section-head"><h1>Registrér produkt</h1></div>
+      <!-- Formularen; felter der ikke er udfyldt, fanges af valideringen bagefter -->
+      <form id="register-form" class="card form">
+        <!-- SKU (påkrævet, 7 cifre) -->
+        <label>SKU * <input name="sku" required pattern="\d{7}" placeholder="1000009" title="Præcis 7 cifre"></label>
+        <!-- Leverandør (påkrævet) -->
+        <label>Leverandør * <input name="supplier_id" required placeholder="SUP-NINGBO-01"></label>
+        <!-- Navn -->
+        <label>Navn <input name="name" placeholder="Halloween græskarlampe"></label>
+        <!-- Oprindelsesland -->
+        <label>Oprindelsesland <input name="origin_country" maxlength="2" placeholder="CN"></label>
+        <!-- Toldkode -->
+        <label>Toldkode (HS) <input name="customs_code" placeholder="94054990"></label>
+        <!-- Redigeringsdeadline -->
+        <label>Redigeringsdeadline <input name="edit_deadline" type="date"></label>
+        <!-- Stykliste; én linje pr. materiale -->
+        <label class="wide">Stykliste (BOM) – én linje pr. materiale: <code>materiale, mængde, enhed</code>
+          <textarea name="bom" rows="4" placeholder="Plastik, 120, g&#10;LED, 1, pcs"></textarea>
+        </label>
+        <!-- Knap der sender formularen -->
+        <div class="wide"><button type="submit">Registrér</button></div>
+      </form>
+    </section>
+
+    <!-- ===== Sektion: Leverandøranmodninger ===== -->
+    <section id="tab-requests" class="tab">
+      <!-- Overskrift og opdatér-knap -->
+      <div class="section-head"><h1>Leverandøranmodninger</h1><button class="secondary" data-refresh="requests">Opdatér</button></div>
+      <!-- Forklaring -->
+      <p class="muted">Oprettes automatisk af Supplier Collaboration, når en validering fejler (ValidationFailed via outboxen).</p>
+      <!-- Tabellen indsættes her -->
+      <div class="card"><div id="request-table"></div></div>
+    </section>
+
+    <!-- ===== Sektion: Legacy-systemer ===== -->
+    <section id="tab-legacy" class="tab">
+      <!-- Overskrift og opdatér-knap -->
+      <div class="section-head"><h1>AX ERP &amp; Product Tool (simuleret)</h1><button class="secondary" data-refresh="legacy">Opdatér</button></div>
+      <!-- Forklaring af anti-corruption layer -->
+      <p class="muted">Samme produkt ligger i begge systemer – men i hvert systems eget format. Anti-corruption layer'et har oversat.</p>
+      <!-- To kolonner -->
+      <div class="grid-2">
+        <!-- AX -->
+        <div class="card"><h2>AX ERP</h2><pre id="legacy-ax"></pre></div>
+        <!-- Product Tool -->
+        <div class="card"><h2>Product Tool</h2><pre id="legacy-pt"></pre></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== Panel med produktdetaljer (skjult indtil man klikker på et produkt) ===== -->
+  <div id="detail-overlay" class="overlay hidden">
+    <!-- Selve panelet -->
+    <div class="panel">
+      <!-- Luk-knap -->
+      <button class="close" id="detail-close" aria-label="Luk">×</button>
+      <!-- Indholdet indsættes af JavaScript -->
+      <div id="detail-body"></div>
+    </div>
+  </div>
+
+  <!-- Lille besked nederst på skærmen ("toast") ved succes/fejl -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- JavaScript der henter data fra API'et og opdaterer siden -->
+  <script src="/static/app.js"></script>
+</body>
+</html>

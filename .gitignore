@@ -1,0 +1,11 @@
+# Pythons midlertidige filer
+__pycache__/
+*.pyc
+# Virtuelt miljø
+.venv/
+# Lokal SQLite-database
+*.db
+# pytest's cache
+.pytest_cache/
+.neon
+.env.local

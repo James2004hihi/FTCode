@@ -1,0 +1,20 @@
+# Én container: vores API (modulær monolit). Databasen ligger i skyen hos Neon.
+services:
+  # Vores API
+  api:
+    # Byg ud fra Dockerfile i denne mappe
+    build: .
+    # Start automatisk igen når Docker Desktop starter (medmindre den er stoppet med vilje)
+    restart: unless-stopped
+    # Gør API'et tilgængeligt på http://localhost:8000 (skift med API_PORT=8100 hvis porten er optaget)
+    ports:
+      - "${API_PORT:-8000}:8000"
+    # Forbindelsen til Neon-databasen (DATABASE_URL m.fl.) læses fra .env.local, som "neon init" har lavet
+    env_file:
+      - .env.local
+    # Øvrige miljøvariabler
+    environment:
+      # Lad Product Tool fejle 20 % af gangene, så genforsøg kan ses i demoen (Bilag B: "freezes")
+      PRODUCT_TOOL_FAILURE_RATE: "0.2"
+      # Gør Product Tool lidt langsomt (Bilag B: "very slow to load")
+      PRODUCT_TOOL_LATENCY_SECONDS: "0.3"

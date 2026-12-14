@@ -1,0 +1,10 @@
+# Filer der IKKE skal med ind i Docker-imaget
+.venv/
+__pycache__/
+*.db
+.pytest_cache/
+.git/
+# Adgangskoder (fx til Neon-databasen) må ikke bygges ind i imaget
+.env
+.env.local
+.neon

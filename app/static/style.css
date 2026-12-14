@@ -1,0 +1,148 @@
+/* ===== Farver og grundindstillinger (variabler kan genbruges i hele filen) ===== */
+:root {
+  --bg: #f4f5f7;          /* baggrundsfarve */
+  --card: #ffffff;        /* kortenes baggrund */
+  --text: #1f2430;        /* almindelig tekst */
+  --muted: #6b7280;       /* nedtonet tekst */
+  --border: #e3e5ea;      /* kanter */
+  --accent: #2f5bea;      /* knapper og fremhævning */
+  --ok: #1a7f4b;          /* grøn: succes */
+  --warn: #b26a00;        /* orange: venter */
+  --bad: #c0362c;         /* rød: fejl */
+}
+
+/* Gør at padding regnes med i bredden (nemmere layout) */
+* { box-sizing: border-box; }
+
+/* Hele siden */
+body {
+  margin: 0;                                                   /* fjern standardmargen */
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; /* systemets skrifttype */
+  background: var(--bg);                                       /* baggrund */
+  color: var(--text);                                          /* tekstfarve */
+  font-size: 15px;                                             /* grundstørrelse */
+}
+
+/* ===== Topbjælke ===== */
+.topbar {
+  display: flex;               /* elementer på række */
+  align-items: center;         /* lodret centreret */
+  gap: 24px;                   /* afstand mellem elementer */
+  padding: 12px 24px;          /* luft inden i */
+  background: var(--card);     /* hvid baggrund */
+  border-bottom: 1px solid var(--border); /* linje i bunden */
+  flex-wrap: wrap;             /* bryd linjen på smalle skærme */
+}
+/* Titel */
+.brand { font-weight: 700; font-size: 18px; }
+/* Undertitel i titlen */
+.brand span { font-weight: 400; font-size: 13px; color: var(--muted); margin-left: 6px; }
+/* Navigationen fylder resten af pladsen */
+.tabs { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
+/* Navigationsknapper */
+.tabs button { background: none; color: var(--text); border: none; padding: 8px 12px; border-radius: 6px; cursor: pointer; font: inherit; }
+/* Hover-effekt på navigation */
+.tabs button:hover { background: var(--bg); }
+/* Den aktive fane */
+.tabs button.active { background: var(--accent); color: #fff; }
+/* Brugerfeltet */
+.user { font-size: 13px; color: var(--muted); }
+/* Inputfeltet til brugernavn */
+.user input { width: 170px; margin-left: 6px; }
+
+/* ===== Hovedindhold ===== */
+main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+/* Sektioner er skjult som udgangspunkt */
+.tab { display: none; }
+/* Kun den aktive sektion vises */
+.tab.active { display: block; }
+/* Overskrift med knap til højre */
+.section-head { display: flex; align-items: center; justify-content: space-between; }
+/* Overskrifter */
+h1 { font-size: 22px; margin: 0 0 16px; }
+/* Mindre overskrifter i kort */
+h2 { font-size: 16px; margin: 0 0 12px; }
+/* Nedtonet tekst */
+.muted { color: var(--muted); }
+
+/* ===== Kort og gitter ===== */
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+/* To kolonner der bliver til én på smalle skærme */
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+
+/* ===== Nøgletal ===== */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+/* Ét nøgletal */
+.kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+/* Tallet */
+.kpi .value { font-size: 28px; font-weight: 700; }
+/* Teksten under tallet */
+.kpi .label { font-size: 13px; color: var(--muted); }
+
+/* ===== Tabeller ===== */
+table { width: 100%; border-collapse: collapse; }
+/* Celler */
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+/* Kolonneoverskrifter */
+th { font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+/* Klikbare rækker */
+tr.clickable { cursor: pointer; }
+/* Hover på klikbare rækker */
+tr.clickable:hover { background: var(--bg); }
+
+/* ===== Statusmærker ===== */
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+/* Grøn */
+.badge.ok { background: #e3f4ea; color: var(--ok); }
+/* Orange */
+.badge.warn { background: #fdf1dc; color: var(--warn); }
+/* Rød */
+.badge.bad { background: #fbe4e2; color: var(--bad); }
+/* Grå */
+.badge.neutral { background: #eceef2; color: var(--muted); }
+
+/* ===== Formularer og knapper ===== */
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+/* Felter der fylder hele bredden */
+.form .wide { grid-column: 1 / -1; }
+/* Etiketter over felterne */
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+/* Inputfelter */
+input, textarea, select { font: inherit; color: var(--text); padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+/* Afkrydsningsfelt på linje med teksten */
+label.check { flex-direction: row; align-items: center; gap: 8px; }
+/* Knapper */
+button { font: inherit; background: var(--accent); color: #fff; border: none; border-radius: 6px; padding: 8px 16px; cursor: pointer; }
+/* Sekundære knapper */
+button.secondary { background: #fff; color: var(--text); border: 1px solid var(--border); }
+/* Knap til farlige handlinger (sletning) */
+button.danger { background: var(--bad); }
+/* Kort med farlige handlinger får rød kant */
+.card.danger-zone { border-color: #f1c3bf; }
+/* Hover på knapper */
+button:hover { filter: brightness(0.95); }
+/* Rækker af knapper */
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+
+/* ===== JSON-visning af legacy-systemer ===== */
+pre { margin: 0; font-size: 12px; white-space: pre-wrap; max-height: 600px; overflow: auto; }
+
+/* ===== Detaljepanel ===== */
+.overlay { position: fixed; inset: 0; background: rgba(20, 24, 33, 0.45); display: flex; justify-content: flex-end; z-index: 10; }
+/* Skjult */
+.hidden { display: none !important; }
+/* Panelet glider ind fra højre */
+.panel { position: relative; background: var(--bg); width: min(720px, 100%); height: 100%; overflow-y: auto; padding: 24px; }
+/* Luk-knap */
+.close { position: absolute; top: 12px; right: 16px; background: none; color: var(--text); font-size: 26px; padding: 0 8px; }
+/* Nøgle/værdi-liste i panelet */
+dl { display: grid; grid-template-columns: 160px 1fr; gap: 6px 12px; margin: 0; }
+/* Nøgler */
+dt { color: var(--muted); font-size: 13px; }
+/* Værdier */
+dd { margin: 0; }
+
+/* ===== Toast-besked ===== */
+.toast { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); background: var(--text); color: #fff; padding: 10px 18px; border-radius: 8px; z-index: 20; max-width: 90%; }
+/* Fejl-toast er rød */
+.toast.error { background: var(--bad); }

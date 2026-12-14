@@ -1,0 +1,46 @@
+sku;supplier_id;name;origin_country;customs_code;bom
+1000001;SUP-NINGBO-01;Halloween græskarlampe;CN;94054990;Plastik:120:g|LED:1:pcs|Batteri AA:2:pcs
+1000002;SUP-NINGBO-01;Spøgelsesguirlande 2 m;CN;95051090;Papir:80:g|Snor:2:m
+1000003;SUP-SHENZHEN-07;Juletræskugler 6 stk;CN;95059000;Glas:300:g|Metalkrog:6:pcs
+1000004;SUP-SHENZHEN-07;Kalender 2027;;49100000;Papir:250:g
+1000005;SUP-YIWU-03;Notesbog A5 prikket;CN;;Papir:200:g|Pap:40:g
+1000006;SUP-YIWU-03;;CN;48201030;
+1000007;SUP-VIETNAM-02;Bambus skærebræt;VN;44191900;Bambus:450:g
+1000008;SUP-VIETNAM-02;Krus med kat;VN;69120085;Keramik:350:g
+1000009;SUP-NINGBO-01;Påskeæg til ophæng 12 stk;CN;95059000;Plastik:96:g|Snor:3:m
+1000010;SUP-NINGBO-01;Påskekylling med fjer;CN;95059000;Plastik:25:g|Fjer:5:g
+1000011;SUP-NINGBO-01;LED lyskæde 20 lys;CN;94054031;Kobbertråd:2:m|LED:20:pcs|Plastik:40:g
+1000012;SUP-NINGBO-01;Fødselsdagsballoner 10 stk;CN;95059000;Latex:30:g
+1000013;SUP-SHENZHEN-07;Trådløs højttaler mini;CN;85182200;Plastik:150:g|Batteri Li-ion:1:pcs|Elektronik:1:pcs
+1000014;SUP-SHENZHEN-07;USB-C kabel 1 m;CN;85444290;Kobber:12:g|Plastik:18:g
+1000015;SUP-SHENZHEN-07;Powerbank 5000 mAh;CN;;Plastik:90:g|Batteri Li-ion:1:pcs
+1000016;SUP-SHENZHEN-07;Natlampe kanin;CN;94052040;Silikone:180:g|LED:1:pcs|Batteri Li-ion:1:pcs
+1000017;SUP-YIWU-03;Kuglepenne 5 stk;CN;96081010;Plastik:45:g|Blæk:5:ml
+1000018;SUP-YIWU-03;Viskelæder frugt 4 stk;CN;40169200;Gummi:40:g
+1000019;SUP-YIWU-03;Klistermærker dyr;CN;48211010;Papir:30:g
+1000020;SUP-YIWU-03;Hårspænder 6 stk;CN;96151100;Plastik:20:g|Metal:10:g
+1000021;SUP-YIWU-03;Malebog dinosaurer;;49030000;Papir:180:g
+1000022;SUP-VIETNAM-02;Bambus tandbørste 2 stk;VN;96032100;Bambus:30:g|Nylon:2:g
+1000023;SUP-VIETNAM-02;Keramikskål blå;VN;69120085;Keramik:400:g
+1000024;SUP-VIETNAM-02;Kurv i søgræs;VN;46021990;Søgræs:600:g
+1000025;SUP-VIETNAM-02;Krus med hund;VN;69120085;Keramik:350:g
+1000026;SUP-VIETNAM-02;Urtepotte terracotta;VN;69149000;Ler:800:g
+1000027;SUP-INDIA-05;Bomuldsmulepose;IN;42022290;Bomuld:110:g
+1000028;SUP-INDIA-05;Pudebetræk med kaktus;IN;63049200;Bomuld:150:g
+1000029;SUP-INDIA-05;Viskestykker 2 stk;IN;63026000;Bomuld:120:g
+1000030;SUP-INDIA-05;Duftlys vanilje;IN;34060000;Voks:200:g|Glas:250:g|Væge:1:pcs
+1000031;SUP-INDIA-05;Strikket hue;IN;;Akryl:80:g
+1000032;SUP-TURKEY-04;Badehåndklæde stribet;TR;63026000;Bomuld:500:g
+1000033;SUP-TURKEY-04;Glasvase lille;TR;70139900;Glas:350:g
+1000034;SUP-TURKEY-04;Vandglas 4 stk;TR;70133799;Glas:800:g
+1000035;SUP-POLAND-01;Adventskalender chokolade;PL;18069019;Chokolade:75:g|Pap:120:g
+1000036;SUP-POLAND-01;Vingummi frugtmix;PL;17049065;Vingummi:150:g|Plastik:5:g
+1000037;SUP-POLAND-01;Juleservietter 20 stk;PL;48183000;Papir:60:g
+1000038;SUP-DK-01;Brætspil familie quiz;DK;95049080;Pap:600:g|Papir:150:g|Plastik:30:g
+1000039;SUP-DK-01;Puslespil 500 brikker;;95030061;Pap:500:g
+1000040;SUP-DK-01;;DK;95030099;Træ:200:g
+1000041;SUP-NINGBO-01;Solbriller retro;CN;90041091;Plastik:30:g|Glas:10:g
+1000042;SUP-NINGBO-01;Badebold 50 cm;CN;95069990;
+1000043;SUP-SHENZHEN-07;Lommeregner pastel;CN;84701000;Plastik:80:g|Batteri knapcelle:1:pcs
+1000044;SUP-YIWU-03;Washi tape 3 ruller;CN;48119000;Papir:45:g
+1000045;SUP-VIETNAM-02;Rattan dækkeserviet;VN;46012990;Rattan:150:g

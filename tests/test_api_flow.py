@@ -1,0 +1,260 @@
+"""End-to-end tests: API -> handlers -> database -> outbox -> legacy-adaptere.
+
+Hver test får sin egen SQLite-fil (tmp_path), så testene ikke påvirker hinanden.
+"""
+
+# timedelta bruges til deadlines
+from datetime import timedelta
+
+# pytest-fixtures
+import pytest
+# TestClient kalder API'et uden at starte en rigtig server
+from fastapi.testclient import TestClient
+
+# Byg-funktionen
+from app.bootstrap import build_container
+# Selve FastAPI-app'en
+from app.main import app
+# Tid
+from app.shared.clock import utcnow
+
+# Et komplet, gyldigt produkt som udgangspunkt
+COMPLETE = {
+    # SKU
+    "sku": "1000001",
+    # Leverandør
+    "supplier_id": "SUP-NINGBO-01",
+    # Hvem
+    "registered_by": "anna.pc",
+    # Navn
+    "name": "Halloween græskarlampe",
+    # Land
+    "origin_country": "CN",
+    # Toldkode
+    "customs_code": "94054990",
+    # Stykliste
+    "bom": [{"material": "Plastik", "quantity": 120, "unit": "g"}],
+}
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    """Giver en TestClient med en frisk database for hver test."""
+    # Peg DATABASE_URL på en midlertidig SQLite-fil
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
+    # Product Tool fejler ikke, medmindre testen selv beder om det
+    monkeypatch.setenv("PRODUCT_TOOL_FAILURE_RATE", "0")
+    # 'with' kører app'ens opstart (lifespan), som bygger containeren
+    with TestClient(app) as test_client:
+        # Giv klienten til testen
+        yield test_client
+
+
+def test_registrering_valideres_og_synkroniseres_automatisk(client):
+    """Ét input -> data havner i BÅDE AX og Product Tool i hvert systems eget format."""
+    # Registrér produktet
+    response = client.post("/products", json=COMPLETE)
+    # 201 Created
+    assert response.status_code == 201
+    # Hent id
+    product_id = response.json()["product_id"]
+    # Hent produktet (baggrundsopgaven med outbox-relay'en er kørt i TestClient)
+    product = client.get(f"/products/{product_id}").json()
+    # Det er valideret
+    assert product["validation_status"] == "VALIDATED"
+    # Synkroniseret til AX
+    assert product["sync_status"]["AX"]["state"] == "SUCCEEDED"
+    # Synkroniseret til Product Tool
+    assert product["sync_status"]["PRODUCT_TOOL"]["state"] == "SUCCEEDED"
+    # AX har varen med AX's feltnavne (anti-corruption layer har oversat)
+    assert client.get("/legacy/ax").json()["1000001"]["TaxTariffCode"] == "94054990"
+    # Product Tool har artiklen med sine egne feltnavne
+    assert client.get("/legacy/product-tool").json()["1000001"]["hs_code"] == "94054990"
+
+
+def test_manglende_information_sendes_til_supplier_collaboration(client):
+    """ValidationFailed når frem til Supplier Collaboration via outboxen."""
+    # Produkt uden toldkode
+    incomplete = {**COMPLETE, "customs_code": None}
+    # Registrér
+    product_id = client.post("/products", json=incomplete).json()["product_id"]
+    # Hent produktet
+    product = client.get(f"/products/{product_id}").json()
+    # Valideringen er fejlet
+    assert product["validation_status"] == "FAILED"
+    # Det er IKKE sendt til AX
+    assert product["sync_status"]["AX"]["state"] == "NOT_SYNCED"
+    # Supplier Collaboration har fået en anmodning
+    requests = client.get("/supplier-collaboration/requests").json()
+    # Én anmodning om toldkoden
+    assert requests[0]["missing_fields"] == ["customs_code"]
+
+
+def test_dublet_sku_afvises(client):
+    """SkuUniquenessService afviser samme SKU to gange (409 Conflict)."""
+    # Første gang OK
+    client.post("/products", json=COMPLETE)
+    # Anden gang afvises
+    assert client.post("/products", json=COMPLETE).status_code == 409
+
+
+def test_ugyldig_sku_giver_422(client):
+    """Forkert SKU-format afvises af value object'et."""
+    # SKU med bogstaver
+    response = client.post("/products", json={**COMPLETE, "sku": "ABC"})
+    # 422 Unprocessable
+    assert response.status_code == 422
+
+
+def test_rettelse_logges_og_synkroniseres_igen(client):
+    """Ændring -> ændringslog -> ny validering -> ny synkronisering."""
+    # Produkt uden navn (fejler validering)
+    product_id = client.post("/products", json={**COMPLETE, "name": None}).json()["product_id"]
+    # Ret navnet
+    response = client.patch(
+        f"/products/{product_id}",
+        json={"field": "name", "value": "Græskarlampe", "changed_by": "anna.pc", "reason": "Leverandør sendte navn"},
+    )
+    # OK
+    assert response.status_code == 200
+    # Nu er produktet valideret og synkroniseret
+    assert client.get(f"/products/{product_id}").json()["sync_status"]["AX"]["state"] == "SUCCEEDED"
+    # Ændringsloggen viser hvem, hvad og hvorfor
+    log = client.get(f"/products/{product_id}/changelog").json()
+    # Seneste linje
+    assert (log[-1]["changed_by"], log[-1]["changed_field"], log[-1]["reason"]) == ("anna.pc", "name", "Leverandør sendte navn")
+
+
+def test_aendring_efter_deadline_giver_403(client):
+    """Redigeringsdeadline håndhæves af systemet."""
+    # Produkt med deadline i går
+    body = {**COMPLETE, "edit_deadline": (utcnow() - timedelta(days=1)).isoformat()}
+    # Registrér
+    product_id = client.post("/products", json=body).json()["product_id"]
+    # Forsøg at ændre uden rettigheder
+    change = {"field": "name", "value": "X", "changed_by": "anna.pc", "reason": "test"}
+    # 403 Forbidden
+    assert client.patch(f"/products/{product_id}", json=change).status_code == 403
+    # Med udvidede rettigheder: OK
+    assert client.patch(f"/products/{product_id}", json={**change, "has_extended_rights": True}).status_code == 200
+
+
+def test_product_tool_nede_giver_genforsoeg_og_vises_paa_dashboard(client):
+    """Product Tool fejler altid -> 3 forsøg -> giver op -> synligt på dashboardet."""
+    # Få Product Tool til at fejle hver gang
+    client.app.state.container.product_tool.failure_rate = 1.0
+    # Registrér
+    product_id = client.post("/products", json=COMPLETE).json()["product_id"]
+    # Hent produktet
+    product = client.get(f"/products/{product_id}").json()
+    # AX lykkedes stadig
+    assert product["sync_status"]["AX"]["state"] == "SUCCEEDED"
+    # Product Tool fejlede
+    assert product["sync_status"]["PRODUCT_TOOL"]["state"] == "FAILED"
+    # Præcis 3 forsøg (MAX_SYNC_ATTEMPTS)
+    assert product["sync_status"]["PRODUCT_TOOL"]["failed_attempts"] == 3
+    # Dashboardet viser fejlen
+    dashboard = client.get("/dashboard").json()
+    # Én fejlet synkronisering
+    assert dashboard["failed_syncs"][0]["system"] == "PRODUCT_TOOL"
+    # Ingen events hænger i outboxen
+    assert dashboard["outbox_pending_events"] == 0
+
+
+def _delete(client, product_id, **extra):
+    """Hjælper: DELETE med body (TestClient.delete kan ikke sende JSON)."""
+    # Standard-input til sletning
+    body = {"deleted_by": "anna.pc", "reason": "Registreret ved en fejl", **extra}
+    # Send forespørgslen
+    return client.request("DELETE", f"/products/{product_id}", json=body)
+
+
+def test_sletning_fjerner_produktet_overalt_og_spores_paa_dashboardet(client):
+    """Slet -> væk fra PIM, AX, Product Tool og Supplier Collaboration, men synligt på dashboardet."""
+    # Et komplet produkt (synkroniseres til AX og Product Tool)
+    complete_id = client.post("/products", json=COMPLETE).json()["product_id"]
+    # Et ufuldstændigt produkt (giver en leverandøranmodning)
+    incomplete_id = client.post("/products", json={**COMPLETE, "sku": "1000002", "customs_code": None}).json()["product_id"]
+    # Forudsætninger: data ligger i AX og der er en anmodning
+    assert "1000001" in client.get("/legacy/ax").json()
+    assert len(client.get("/supplier-collaboration/requests").json()) == 1
+    # Slet begge
+    assert _delete(client, complete_id).status_code == 200
+    assert _delete(client, incomplete_id, reason="Forkert leverandør").status_code == 200
+    # Produkterne findes ikke længere
+    assert client.get(f"/products/{complete_id}").status_code == 404
+    assert client.get("/products").json() == []
+    # Fjernet fra AX og Product Tool (via ProductDataDeleted-policyen)
+    assert "1000001" not in client.get("/legacy/ax").json()
+    assert "1000001" not in client.get("/legacy/product-tool").json()
+    # Leverandøranmodningen er fjernet af Supplier Collaboration
+    assert client.get("/supplier-collaboration/requests").json() == []
+    # Dashboardet viser hvem der slettede hvad og hvorfor (nyeste først)
+    dashboard = client.get("/dashboard").json()
+    deleted = dashboard["recently_deleted"]
+    assert [d["sku"] for d in deleted] == ["1000002", "1000001"]
+    assert deleted[0]["deleted_by"] == "anna.pc" and deleted[0]["reason"] == "Forkert leverandør"
+    # Ingen events hænger i outboxen
+    assert dashboard["outbox_pending_events"] == 0
+    # SKU'en kan bruges igen til en ny, korrekt registrering
+    assert client.post("/products", json=COMPLETE).status_code == 201
+
+
+def test_sletning_kraever_aarsag_og_respekterer_deadline(client):
+    """Uden årsag: 422. Efter deadline uden rettigheder: 403. Ukendt produkt: 404."""
+    # Produkt med deadline i går
+    body = {**COMPLETE, "edit_deadline": (utcnow() - timedelta(days=1)).isoformat()}
+    product_id = client.post("/products", json=body).json()["product_id"]
+    # Uden årsag
+    assert _delete(client, product_id, reason="").status_code == 422
+    # Efter deadline uden rettigheder
+    assert _delete(client, product_id).status_code == 403
+    # Med udvidede rettigheder
+    assert _delete(client, product_id, has_extended_rights=True).status_code == 200
+    # Igen: produktet findes ikke
+    assert _delete(client, product_id, has_extended_rights=True).status_code == 404
+
+
+def test_sletning_proeves_igen_naar_product_tool_er_nede(client):
+    """Fejler Product Tool under oprydningen, prøver outboxen igen senere (at-least-once)."""
+    # Registrér og synkronisér
+    product_id = client.post("/products", json=COMPLETE).json()["product_id"]
+    # Product Tool går ned
+    container = client.app.state.container
+    container.product_tool.failure_rate = 1.0
+    # Slet: selve sletningen lykkes, men oprydningen i Product Tool fejler
+    assert _delete(client, product_id).status_code == 200
+    assert "1000001" not in client.get("/legacy/ax").json()
+    assert "1000001" in client.get("/legacy/product-tool").json()
+    # Eventet venter i outboxen på et nyt forsøg
+    assert client.get("/dashboard").json()["outbox_pending_events"] == 1
+    # Product Tool kommer op igen, og relay'en prøver igen
+    container.product_tool.failure_rate = 0.0
+    client.post("/outbox/relay")
+    # Nu er artiklen væk, og outboxen er tom
+    assert "1000001" not in client.get("/legacy/product-tool").json()
+    assert client.get("/dashboard").json()["outbox_pending_events"] == 0
+
+
+def test_hjemmesiden_vises(client):
+    """Forsiden og dens filer kan hentes."""
+    # Forsiden svarer med HTML
+    assert "<!DOCTYPE html>" in client.get("/").text
+    # JavaScript-filen findes
+    assert client.get("/static/app.js").status_code == 200
+    # CSS-filen findes
+    assert client.get("/static/style.css").status_code == 200
+
+
+def test_samme_event_to_gange_giver_kun_en_anmodning(tmp_path):
+    """At-least-once levering: listeneren er idempotent."""
+    # Byg en container direkte (uden API)
+    container = build_container(database_url=f"sqlite:///{tmp_path / 'idem.db'}")
+    # Et ValidationFailed-payload
+    payload = {"product_id": "p1", "sku": "1000001", "supplier_id": "SUP-1", "missing_fields": ["name"]}
+    # Lever eventet første gang
+    container.supplier_collaboration.on_validation_failed("event-1", payload)
+    # Lever SAMME event igen (som hvis relay'en gik ned før den nåede at markere det)
+    container.supplier_collaboration.on_validation_failed("event-1", payload)
+    # Der er stadig kun én anmodning
+    assert len(container.supplier_collaboration.list_requests()) == 1
