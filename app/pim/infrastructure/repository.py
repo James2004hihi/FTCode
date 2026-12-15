@@ -38,31 +38,6 @@ from app.shared.clock import as_utc
 # Fast navnerum: samme leverandørkode giver altid det samme UUID
 SUPPLIER_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "pim/supplier")
 
-# Oversættelse fra domænets valideringsstatus til skemaets værdi
-VALIDATION_TO_DB = {
-    # Venter på validering
-    ValidationStatus.PENDING: "NOT_VALIDATED",
-    # Valideret
-    ValidationStatus.VALIDATED: "VALID",
-    # Fejlet (mangler information)
-    ValidationStatus.FAILED: "INVALID",
-}
-# Den omvendte oversættelse
-VALIDATION_FROM_DB = {v: k for k, v in VALIDATION_TO_DB.items()}
-
-# Oversættelse fra domænets synkroniseringsstatus til skemaets værdi
-SYNC_TO_DB = {
-    # Ikke synkroniseret endnu
-    SyncState.NOT_SYNCED: "PENDING",
-    # Lykkedes
-    SyncState.SUCCEEDED: "SUCCEEDED",
-    # Fejlet
-    SyncState.FAILED: "FAILED",
-}
-# Den omvendte oversættelse
-SYNC_FROM_DB = {v: k for k, v in SYNC_TO_DB.items()}
-
-
 def supplier_to_uuid(supplier_id: str) -> str:
     """Giver leverandøren som UUID. Er værdien allerede et UUID, bruges den som den er."""
     # Prøv at læse værdien som UUID
@@ -123,8 +98,8 @@ class SqlProductRepository(ProductRepository):
         row.customs_code = product.customs_code
         # Deadline som dato
         row.edit_deadline = deadline_to_date(product.edit_deadline)
-        # Valideringsstatus i skemaets værdi
-        row.validation_status = VALIDATION_TO_DB[product.validation_status]
+        # Valideringsstatus (enum'ens værdi er den samme som i skemaet)
+        row.validation_status = product.validation_status.value
         # Gem rækken, så den har en version og kan bruges af de andre tabeller
         self._session.flush()
 
@@ -145,8 +120,8 @@ class SqlProductRepository(ProductRepository):
                 status_row = SyncStatusRow(product_id=pid, system=system.value)
                 # Tilføj den
                 self._session.add(status_row)
-            # Status i skemaets værdi
-            status_row.state = SYNC_TO_DB[status.state]
+            # Status (enum'ens værdi er den samme som i skemaet)
+            status_row.state = status.state.value
             # Seneste forsøg
             status_row.last_attempt_at = status.last_attempt_at
             # Antal fejl i træk
@@ -218,17 +193,6 @@ class SqlProductRepository(ProductRepository):
         # Hent de tilhørende rækker og oversæt til et domæneobjekt
         return self._to_domain(row, self._load_children([product_id]))
 
-    def find_by_sku(self, sku: str) -> Product | None:
-        """Henter et produkt ud fra SKU."""
-        # SELECT * FROM product WHERE sku = :sku
-        row = self._session.scalar(select(ProductRow).where(ProductRow.sku == sku))
-        # Findes den ikke, er der intet at returnere
-        if row is None:
-            # None
-            return None
-        # Oversæt til domæneobjekt
-        return self._to_domain(row, self._load_children([row.product_id]))
-
     def find_all_skus(self) -> list[str]:
         """Returnerer alle SKU'er."""
         # SELECT sku FROM product
@@ -283,8 +247,8 @@ class SqlProductRepository(ProductRepository):
             statuses[SyncSystem(s.system)] = SyncStatus(
                 # System
                 system=SyncSystem(s.system),
-                # Status (oversat til domænets navn)
-                state=SYNC_FROM_DB[s.state],
+                # Status
+                state=SyncState(s.state),
                 # Tidspunkt (med UTC sikret)
                 last_attempt_at=as_utc(s.last_attempt_at),
                 # Antal fejl
@@ -310,8 +274,8 @@ class SqlProductRepository(ProductRepository):
             bom=[BomLine(material=b.material, quantity=b.quantity, unit=b.unit) for b in children["bom"].get(pid, [])],
             # Deadline (dato omregnet til tidspunkt)
             edit_deadline=date_to_deadline(row.edit_deadline),
-            # Valideringsstatus (oversat til domænets navn)
-            validation_status=VALIDATION_FROM_DB[row.validation_status],
+            # Valideringsstatus
+            validation_status=ValidationStatus(row.validation_status),
             # Manglende felter
             missing_fields=[i.field_name for i in children["issues"].get(pid, [])],
             # Synkroniseringsstatus

@@ -40,7 +40,7 @@ class ValidationRiskService:
         # Hvert manglende felt øger risikoen (der er 4 obligatoriske felter)
         score += 0.15 * len(product.missing_fields)
         # Er valideringen allerede fejlet, er risikoen højere
-        if product.validation_status == ValidationStatus.FAILED:
+        if product.validation_status == ValidationStatus.INVALID:
             # Læg 0.2 til
             score += 0.2
         # Fejlede synkroniseringer øger også risikoen

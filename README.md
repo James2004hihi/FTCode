@@ -101,6 +101,7 @@ oplysningerne igen og sender dem videre igen. Rettelsen kan ses i **ændringslog
 
 Under **Registrér produkt** → **Indlæs fra Excel** kan man vælge en Excel-fil (.xlsx), hvor hver række er ét
 produkt. Klik på **Hent skabelon** for at få en fil med de rigtige kolonner og en eksempelrække.
+Filen `data/eksempel_produkter.xlsx` indeholder 45 eksempelprodukter i samme format.
 
 | Kolonne | Eksempel | Skal udfyldes? |
 |---------|----------|----------------|
@@ -248,10 +249,7 @@ FTCode/
 │       └── app.js                  Henter data og viser dem på siden
 │
 ├── db/pim_schema.sql             Databasens struktur (skemaet pim)
-├── data/eksempel_produkter.csv   45 eksempelprodukter (kan åbnes i Excel)
-├── scripts/
-│   ├── seed_via_api.py             Lægger eksempelprodukterne ind via det kørende program
-│   └── import_eksempeldata.py      Lægger eksempelprodukterne direkte i databasen
+├── data/eksempel_produkter.xlsx  45 eksempelprodukter, kan indlæses under "Indlæs fra Excel"
 ├── tests/                        Automatiske tests, der tjekker at programmet virker
 ├── Dockerfile                    Opskriften på programmets "container"
 ├── docker-compose.yml            Hvordan Docker starter programmet

@@ -178,7 +178,7 @@ class DeleteProductDataHandler:
         self._uow_factory = uow_factory
 
     def handle(self, command: DeleteProductData) -> None:
-        """Sletter produktet. AX, Product Tool og Supplier Collaboration ryddes op via eventet."""
+        """Sletter produktet. AX og Product Tool ryddes op via eventet."""
         # Start en transaktion
         with self._uow_factory() as uow:
             # Hent produktet

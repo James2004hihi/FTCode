@@ -204,7 +204,7 @@ def delete_product(product_id: str, body: DeleteProductIn, request: Request, bac
             has_extended_rights=body.has_extended_rights,
         )
     )
-    # Kør relay'en i baggrunden (rydder op i AX, Product Tool og Supplier Collaboration)
+    # Kør relay'en i baggrunden (rydder op i AX og Product Tool)
     background.add_task(c.relay.publish_pending)
     # Kvittering
     return {"status": "deleted"}

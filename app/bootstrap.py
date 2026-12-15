@@ -35,12 +35,11 @@ from app.pim.infrastructure.repository import SqlUnitOfWork
 from app.shared.database import create_db_engine, create_session_factory, create_tables, get_database_url
 # Outbox og event-bus
 from app.shared.outbox import EventBus, OutboxRelay
-# Supplier Collaboration-stubben
 
 
 @dataclass
 class Container:
-    """Samler alle de færdigt opsatte dele, så API og scripts kan bruge dem."""
+    """Samler alle de færdigt opsatte dele, så API'et kan bruge dem."""
 
     # Databaseforbindelsen
     engine: Engine

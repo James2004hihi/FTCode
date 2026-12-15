@@ -52,11 +52,11 @@ class ValidationStatus(str, Enum):
     """Hvor produktet er i valideringen."""
 
     # Venter på validering (fx efter registrering eller ændring)
-    PENDING = "NOT_VALIDATED"
+    NOT_VALIDATED = "NOT_VALIDATED"
     # Produktdata overholder reglerne
-    VALIDATED = "VALID"
+    VALID = "VALID"
     # Der mangler information eller noget er forkert
-    FAILED = "INVALID"
+    INVALID = "INVALID"
 
 
 
@@ -101,7 +101,7 @@ class Product:
         customs_code: str | None,
         bom: list[BomLine],
         edit_deadline: datetime,
-        validation_status: ValidationStatus = ValidationStatus.PENDING,
+        validation_status: ValidationStatus = ValidationStatus.NOT_VALIDATED,
         missing_fields: list[str] | None = None,
         sync_statuses: dict[SyncSystem, SyncStatus] | None = None,
         change_log: list[ChangeLogEntry] | None = None,
@@ -216,7 +216,7 @@ class Product:
         # Hvis intet mangler, er produktet valideret
         if not missing:
             # Opdatér status
-            self.validation_status = ValidationStatus.VALIDATED
+            self.validation_status = ValidationStatus.VALID
             # Ryd listen af manglende felter
             self.missing_fields = []
             # Udsend "ProductDataValidated" - det starter synkroniseringen
@@ -224,10 +224,10 @@ class Product:
         # Ellers er valideringen fejlet
         else:
             # Opdatér status
-            self.validation_status = ValidationStatus.FAILED
+            self.validation_status = ValidationStatus.INVALID
             # Gem hvad der mangler
             self.missing_fields = missing
-            # Udsend "ValidationFailed" - Supplier Collaboration kan så kontakte leverandøren
+            # Udsend "ValidationFailed" - bliver vist som en leverandøranmodning
             self._record(
                 ValidationFailed(
                     # Produktets id
@@ -328,7 +328,7 @@ class Product:
             )
         )
         # Ændrede data skal valideres igen, før de må synkroniseres
-        self.validation_status = ValidationStatus.PENDING
+        self.validation_status = ValidationStatus.NOT_VALIDATED
         # Udsend "ProductDataChanged"
         self._record(ProductDataChanged(product_id=self.product_id, changed_field=field, changed_by=changed_by, reason=reason))
 
@@ -393,7 +393,7 @@ class Product:
     def ensure_can_sync(self) -> None:
         """Forretningsregel: Data må kun synkroniseres til AX/Product Tool, når de er validerede."""
         # Tjek status
-        if self.validation_status != ValidationStatus.VALIDATED:
+        if self.validation_status != ValidationStatus.VALID:
             # Kast fejl
             raise ProductNotValidated(f"Produkt {self.sku} er ikke valideret og kan ikke synkroniseres")
 

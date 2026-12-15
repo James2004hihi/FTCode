@@ -99,7 +99,7 @@ class SyncState(str, Enum):
     """Resultatet af seneste synkronisering."""
 
     # Endnu ikke forsøgt
-    NOT_SYNCED = "PENDING"
+    PENDING = "PENDING"
     # Seneste forsøg lykkedes
     SUCCEEDED = "SUCCEEDED"
     # Seneste forsøg fejlede
@@ -117,7 +117,7 @@ class SyncStatus:
     # Hvilket system statussen gælder for
     system: SyncSystem
     # Resultatet af seneste forsøg
-    state: SyncState = SyncState.NOT_SYNCED
+    state: SyncState = SyncState.PENDING
     # Tidspunktet for seneste forsøg
     last_attempt_at: datetime | None = None
     # Antal fejlede forsøg i træk (nulstilles ved succes)

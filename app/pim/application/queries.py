@@ -145,7 +145,7 @@ class ProductQueries:
             # Alle produkter
             products = uow.products.list_all()
         # Produkter med status INVALID, samlet på id
-        invalid = {p.product_id: p for p in products if p.validation_status == ValidationStatus.FAILED}
+        invalid = {p.product_id: p for p in products if p.validation_status == ValidationStatus.INVALID}
         # Ingen ugyldige produkter -> ingen anmodninger
         if not invalid:
             # Tom liste

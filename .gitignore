@@ -9,3 +9,7 @@ __pycache__/
 .pytest_cache/
 .neon
 .env.local
+# macOS' skjulte mappefiler
+.DS_Store
+# Ekstra virtuelle miljøer (fx .venv-1)
+.venv-*/

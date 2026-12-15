@@ -32,7 +32,7 @@ class ProductDataValidated(DomainEvent):
 
 @dataclass(frozen=True, kw_only=True)
 class ValidationFailed(DomainEvent):
-    """Valideringen fejlede. Lyttes på af Supplier Collaboration (leverandøropfølgning)."""
+    """Valideringen fejlede. Bruges til at vise leverandøranmodninger."""
 
     # Produktets id
     product_id: str
@@ -71,7 +71,7 @@ class SyncFailed(DomainEvent):
 @dataclass(frozen=True, kw_only=True)
 class ProductDataDeleted(DomainEvent):
     """Et fejlregistreret produkt er slettet. Lyttes på af SyncProductDataHandler
-    (fjerner det fra AX og Product Tool) og Supplier Collaboration (fjerner anmodninger).
+    (fjerner det fra AX og Product Tool).
 
     Eventet bliver liggende i outboxen, så man stadig kan se hvem der slettede hvad
     og hvorfor, selvom produktet og dets ændringslog er væk.

@@ -81,8 +81,8 @@ def test_syncstatus_aendres_ikke_men_erstattes():
     old = SyncStatus(system=SyncSystem.AX)
     # Ny status
     new = old.succeeded(utcnow())
-    # Den gamle er stadig NOT_SYNCED
-    assert old.state == SyncState.NOT_SYNCED
+    # Den gamle er stadig PENDING
+    assert old.state == SyncState.PENDING
     # Den nye er SUCCEEDED
     assert new.state == SyncState.SUCCEEDED
 
@@ -110,7 +110,7 @@ def test_komplet_produkt_valideres():
     # Intet mangler
     assert missing == []
     # Status er VALIDATED
-    assert product.validation_status == ValidationStatus.VALIDATED
+    assert product.validation_status == ValidationStatus.VALID
     # Rigtigt event
     assert isinstance(product.pull_events()[0], ProductDataValidated)
 
@@ -148,7 +148,7 @@ def test_aendring_registreres_med_bruger_tidspunkt_og_aarsag():
     # Tjek indhold
     assert (entry.changed_by, entry.changed_field, entry.old_value, entry.new_value, entry.reason) == ("anna", "customs_code", "94054990", "12345678", "Rettet fejl")
     # Status nulstilles, så data skal valideres igen
-    assert product.validation_status == ValidationStatus.PENDING
+    assert product.validation_status == ValidationStatus.NOT_VALIDATED
     # Eventet er udsendt
     assert isinstance(product.pull_events()[0], ProductDataChanged)
 

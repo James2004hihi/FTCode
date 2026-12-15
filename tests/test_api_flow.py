@@ -83,7 +83,7 @@ def test_manglende_information_giver_leverandoeranmodning(client):
     assert product["validation_status"] == "INVALID"
     # Det er IKKE sendt til AX
     assert product["sync_status"]["AX"]["state"] == "PENDING"
-    # Supplier Collaboration har fået en anmodning
+    # Der er nu en leverandøranmodning
     requests = client.get("/supplier-collaboration/requests").json()
     # Én anmodning om toldkoden
     assert requests[0]["missing_fields"] == ["customs_code"]
@@ -169,7 +169,7 @@ def _delete(client, product_id, **extra):
 
 
 def test_sletning_fjerner_produktet_overalt_og_spores_paa_dashboardet(client):
-    """Slet -> væk fra PIM, AX, Product Tool og Supplier Collaboration, men synligt på dashboardet."""
+    """Slet -> væk fra PIM, AX, Product Tool og leverandøranmodningerne, men synligt på dashboardet."""
     # Et komplet produkt (synkroniseres til AX og Product Tool)
     complete_id = client.post("/products", json=COMPLETE).json()["product_id"]
     # Et ufuldstændigt produkt (giver en leverandøranmodning)
@@ -190,7 +190,7 @@ def test_sletning_fjerner_produktet_overalt_og_spores_paa_dashboardet(client):
     assert "1000001" not in client.get("/legacy/ax").json()
     # Og fra Product Tool
     assert "1000001" not in client.get("/legacy/product-tool").json()
-    # Leverandøranmodningen er fjernet af Supplier Collaboration
+    # Leverandøranmodningen er væk sammen med produktet
     assert client.get("/supplier-collaboration/requests").json() == []
     # Dashboardet viser hvem der slettede hvad og hvorfor (nyeste først)
     dashboard = client.get("/dashboard").json()

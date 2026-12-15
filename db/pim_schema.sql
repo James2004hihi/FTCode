@@ -1,6 +1,5 @@
 -- =====================================================================
 -- Datamodel for Product Information Management (PostgreSQL 13+)
--- Svarer til ERD'et "Figur ERD PIM med ML".
 -- Kør hele filen i fx pgAdmin (Query Tool) eller med:
 --   psql -U <bruger> -d <database> -f pim_schema.sql
 -- =====================================================================
