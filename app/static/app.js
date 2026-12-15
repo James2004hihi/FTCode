@@ -286,6 +286,79 @@ async function registerProduct(event) {
 }
 
 // ---------------------------------------------------------------------
+// Import fra Excel
+// ---------------------------------------------------------------------
+async function importExcel(event) {
+  // Forhindr at browseren genindlæser siden
+  event.preventDefault();
+  // Formularen
+  const formEl = event.target;
+  // Den valgte fil
+  const file = formEl.file.files[0];
+  // Ingen fil valgt
+  if (!file) return;
+  // Byg en formular med filen og brugernavnet (upload kan ikke sendes som JSON)
+  const data = new FormData();
+  // Filen
+  data.append("file", file);
+  // Hvem der indlæser
+  data.append("registered_by", currentUser());
+  // Knappen deaktiveres, mens filen behandles
+  const button = formEl.querySelector("button");
+  // Deaktivér
+  button.disabled = true;
+  // Vis at der arbejdes
+  $("import-result").innerHTML = `<p class="muted">Indlæser ${esc(file.name)}...</p>`;
+  // Forsøg at uploade
+  try {
+    // Send filen; browseren sætter selv den rigtige Content-Type
+    const response = await fetch("/products/import", { method: "POST", body: data });
+    // Læs svaret
+    const result = await response.json().catch(() => ({}));
+    // Fejl for hele filen (fx forkert filtype eller manglende kolonner)
+    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : `Fejl ${response.status}`);
+    // Opsummering
+    const summary = `<p><strong>${result.created}</strong> produkt(er) oprettet, <strong>${result.failed}</strong> række(r) med fejl.</p>`;
+    // Ukendte kolonner, der blev sprunget over
+    const ignored = result.ignored_columns.length
+      // Nævn dem
+      ? `<p class="muted">Kolonner der blev sprunget over: ${esc(result.ignored_columns.join(", "))}</p>`
+      // Ellers intet
+      : "";
+    // Tabel med resultat pr. række
+    const rows = table(
+      // Overskrifter
+      ["Række", "SKU", "Resultat", "Fejl"],
+      // Én linje pr. række i filen
+      result.rows.map((r) => [
+        // Rækkenummer i Excel
+        esc(r.row),
+        // SKU
+        esc(r.sku ?? ""),
+        // Oprettet eller fejl
+        r.status === "oprettet" ? `<span class="badge ok">Oprettet</span>` : `<span class="badge bad">Fejl</span>`,
+        // Fejlbesked
+        esc(r.error ?? ""),
+      ]),
+    );
+    // Vis resultatet
+    $("import-result").innerHTML = summary + ignored + rows;
+    // Ryd filvælgeren
+    formEl.reset();
+    // Giv besked
+    toast(`${result.created} produkt(er) indlæst fra Excel`, result.created === 0);
+  } catch (e) {
+    // Vis fejlen
+    $("import-result").innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    // Og som besked
+    toast(e.message, true);
+  } finally {
+    // Knappen kan bruges igen
+    button.disabled = false;
+  }
+}
+
+// ---------------------------------------------------------------------
 // Produktdetaljer (sidepanel)
 // ---------------------------------------------------------------------
 async function openProduct(productId) {
@@ -548,6 +621,8 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 document.querySelectorAll("[data-refresh]").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.refresh)));
 // Registreringsformularen
 $("register-form").addEventListener("submit", registerProduct);
+// Excel-import sender filen til API'et
+$("import-form").addEventListener("submit", importExcel);
 // Klik på en produktrække åbner detaljer (ét lytter-kald for hele tabellen)
 $("product-table").addEventListener("click", (e) => {
   // Find den række der blev klikket på

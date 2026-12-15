@@ -12,3 +12,11 @@ pydantic>=2.6
 pytest>=8.0
 # Bruges af FastAPI's TestClient til at kalde API'et i tests
 httpx>=0.27
+# Tidszonedata (dansk tid), så det virker i Docker-imaget, der ikke har dem indbygget
+tzdata>=2024.1
+# Læser og skriver Excel-filer (import af produkter)
+openpyxl>=3.1
+# Beskytter mod ondsindede XML-filer inde i Excel-filer (bruges automatisk af openpyxl)
+defusedxml>=0.7
+# Gør det muligt for FastAPI at modtage uploadede filer
+python-multipart>=0.0.9

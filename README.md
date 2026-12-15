@@ -55,7 +55,7 @@ stoppes, fordi de ligger i databasen i skyen.
 |------|-------------------|
 | **Dashboard** | Overblik: hvor mange produkter der er, hvor mange der mangler information, hvad der er gået galt, og hvilke produkter der er slettet. |
 | **Produkter** | Liste over alle produkter. Klik på et produkt for at se detaljer, rette oplysninger eller slette det. |
-| **Registrér produkt** | Formular til et nyt produkt. Kun SKU (varenummer, 7 cifre) og leverandør skal udfyldes. |
+| **Registrér produkt** | Formular til et nyt produkt. Kun SKU (varenummer, 7 cifre) og leverandør skal udfyldes. Her kan man også indlæse mange produkter fra en Excel-fil. |
 | **Leverandøranmodninger** | Produkter, hvor leverandøren skal sende manglende oplysninger. Laves automatisk. |
 | **AX & Product Tool** | Viser, hvad der er sendt til de to andre systemer, og hvordan oplysningerne ser ud dér. |
 
@@ -96,6 +96,29 @@ Fordi beskederne ligger i databasen, går de ikke tabt, selvom programmet går n
 
 Klik på produktet, vælg hvilket felt du vil rette, skriv den nye værdi og en **årsag**. Programmet tjekker
 oplysningerne igen og sender dem videre igen. Rettelsen kan ses i **ændringsloggen** nederst i panelet.
+
+### Indlæse produkter fra Excel
+
+Under **Registrér produkt** → **Indlæs fra Excel** kan man vælge en Excel-fil (.xlsx), hvor hver række er ét
+produkt. Klik på **Hent skabelon** for at få en fil med de rigtige kolonner og en eksempelrække.
+
+| Kolonne | Eksempel | Skal udfyldes? |
+|---------|----------|----------------|
+| SKU | `1000101` | Ja |
+| Leverandør | `SUP-NINGBO-01` | Ja |
+| Navn | `Halloween græskarlampe` | Nej |
+| Oprindelsesland | `CN` | Nej |
+| Toldkode | `94054990` | Nej |
+| Stykliste | `Plastik:120:g \| LED:1:pcs` | Nej |
+| Redigeringsdeadline | `2027-01-31` | Nej (standard er 30 dage) |
+
+- Overskrifterne må stå i en hvilken som helst rækkefølge og må også være på engelsk (fx `customs_code`).
+  Kolonner programmet ikke kender, springes over.
+- Hver række tjekkes med de samme regler som formularen. En række med fejl (fx en SKU der allerede findes)
+  bliver ikke oprettet, men resten af filen bliver. Efter indlæsningen vises en tabel med resultatet for hver række.
+- Formatér SKU- og toldkode-kolonnerne som **tekst** i Excel, så nuller i starten ikke forsvinder. Skabelonen er
+  allerede sat op sådan.
+- Filen må højst være 5 MB og have 5.000 rækker.
 
 ### Slette et produkt
 
@@ -209,6 +232,7 @@ FTCode/
 │   │   ├── infrastructure/       FORBINDELSERNE til omverdenen
 │   │   │   ├── orm.py              Hvordan tabellerne i databasen ser ud
 │   │   │   ├── repository.py       Gemmer, henter og sletter produkter i databasen
+│   │   │   ├── excel_import.py     Læser Excel-filer og fordeler kolonnerne på produktets felter
 │   │   │   └── legacy_adapters.py  Oversætter til AX's og Product Tools egne feltnavne
 │   │   └── api.py                Adresserne hjemmesiden kalder (fx "registrér produkt")
 │   │
@@ -265,8 +289,8 @@ Programmet oversætter selv:
 
 ## Tests
 
-Programmet har 31 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
-Product Tool, inklusiv rettelser, sletninger og hvad der sker, når Product Tool er nede.
+Programmet har 36 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
+Product Tool, inklusiv rettelser, sletninger, import fra Excel og hvad der sker, når Product Tool er nede.
 
 Testene bruger deres egen midlertidige database, så de rører aldrig de rigtige data. Kør dem sådan:
 

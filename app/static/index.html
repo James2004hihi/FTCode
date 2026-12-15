@@ -84,6 +84,22 @@
         <!-- Knap der sender formularen -->
         <div class="wide"><button type="submit">Registrér</button></div>
       </form>
+
+      <!-- Indlæs mange produkter på én gang fra en Excel-fil -->
+      <div class="section-head"><h2>Indlæs fra Excel</h2></div>
+      <form id="import-form" class="card form">
+        <!-- Forklaring af filens format -->
+        <p class="wide muted">Første række skal være overskrifter: <code>SKU</code>, <code>Leverandør</code>, <code>Navn</code>,
+          <code>Oprindelsesland</code>, <code>Toldkode</code>, <code>Stykliste</code> og evt. <code>Redigeringsdeadline</code>.
+          Stykliste skrives som <code>materiale:mængde:enhed | materiale:mængde:enhed</code>. Hver række bliver ét produkt.
+          <a href="/products/import/template">Hent skabelon (.xlsx)</a></p>
+        <!-- Filvælger; kun Excel-filer -->
+        <label class="wide">Excel-fil * <input name="file" type="file" required accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+        <!-- Knap der uploader filen -->
+        <div class="wide"><button type="submit">Indlæs fil</button></div>
+        <!-- Her vises resultatet pr. række -->
+        <div id="import-result" class="wide"></div>
+      </form>
     </section>
 
     <!-- ===== Sektion: Leverandøranmodninger ===== -->

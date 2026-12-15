@@ -11,7 +11,9 @@ Tre ting oversættes her:
 """
 
 # date og datetime bruges til at omregne deadlines
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
+# ZoneInfo giver dansk tid (med sommer- og vintertid)
+from zoneinfo import ZoneInfo
 # uuid bruges til at lave faste UUID'er til leverandørkoder
 import uuid
 
@@ -73,16 +75,20 @@ def supplier_to_uuid(supplier_id: str) -> str:
         return str(uuid.uuid5(SUPPLIER_NAMESPACE, supplier_id))
 
 
+# Deadlines gemmes som dato uden tid; datoen tolkes i dansk tid (Europe/Copenhagen)
+LOCAL_TIMEZONE = ZoneInfo("Europe/Copenhagen")
+
+
 def deadline_to_date(deadline: datetime) -> date:
-    """Domænets deadline (tidspunkt) bliver til en dato i UTC."""
-    # Omregn til UTC og tag datoen
-    return deadline.astimezone(timezone.utc).date()
+    """Domænets deadline (tidspunkt) bliver til en dato i dansk tid."""
+    # Omregn til dansk tid og tag datoen
+    return deadline.astimezone(LOCAL_TIMEZONE).date()
 
 
 def date_to_deadline(day: date) -> datetime:
-    """Databasens dato bliver til et tidspunkt: slutningen af dagen i UTC."""
-    # Kl. 23:59:59 den dag
-    return datetime.combine(day, time(23, 59, 59), tzinfo=timezone.utc)
+    """Databasens dato bliver til et tidspunkt: slutningen af dagen i dansk tid."""
+    # Kl. 23:59:59 dansk tid den dag (gemt med tidszone, så sammenligninger med UTC virker)
+    return datetime.combine(day, time(23, 59, 59), tzinfo=LOCAL_TIMEZONE)
 
 
 class SqlProductRepository(ProductRepository):

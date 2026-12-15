@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 
 # FastAPI-byggeklodser
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, Response, UploadFile
 # Pydantic bruges til at beskrive og validere JSON-input
 from pydantic import BaseModel, Field
 
@@ -22,6 +22,10 @@ from app.bootstrap import Container
 from app.pim.application.commands import ChangeProductData, DeleteProductData, RegisterProductData
 # Systemer
 from app.pim.domain.value_objects import SyncSystem
+# Forretningsfejl (fx dublet-SKU), som fanges pr. række ved Excel-import
+from app.pim.domain.errors import DomainError
+# Læsning af Excel-filer og skabelonen
+from app.pim.infrastructure.excel_import import ExcelFileError, build_template, read_products_from_excel
 
 # Router samler alle PIM-endpoints under /products
 router = APIRouter(prefix="/products", tags=["Product Information Management"])
@@ -237,3 +241,78 @@ def get_change_log(product_id: str, request: Request) -> list[dict]:
     """Use case: View change history - hvem har ændret hvad, hvornår og hvorfor."""
     # Hent via queries
     return _container(request).queries.get_change_log(product_id)
+
+
+# MIME-typen for Excel-filer (.xlsx)
+XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.post("/import")
+async def import_products_from_excel(
+    request: Request,
+    background: BackgroundTasks,
+    # Excel-filen der uploades
+    file: UploadFile = File(..., description="Excel-fil (.xlsx). Første række er overskrifter, fx SKU, Leverandør, Navn, Oprindelsesland, Toldkode, Stykliste"),
+    # Hvem der indlæser filen (gemmes som registered_by på hvert produkt)
+    registered_by: str = Form(..., examples=["anna.pc"]),
+) -> dict:
+    """Use case: Indlæs produkter fra en Excel-fil. Hver række registreres som et produkt."""
+    # Læs filen (højst lidt over grænsen, så en kæmpe fil ikke fylder hukommelsen)
+    content = await file.read(5 * 1024 * 1024 + 1)
+    # Lav rækkerne om til commands
+    try:
+        # Læs og fordel kolonnerne på felterne
+        parsed = read_products_from_excel(content, registered_by.strip() or "excel-import")
+    # Filen kan ikke bruges som helhed
+    except ExcelFileError as error:
+        # 400 Bad Request med forklaringen
+        raise HTTPException(status_code=400, detail=str(error)) from None
+    # Hent containeren
+    c = _container(request)
+    # Resultat pr. række
+    results = []
+    # Gå de læste rækker igennem
+    for row in parsed.rows:
+        # Rækken kunne ikke læses
+        if row.command is None:
+            # Notér fejlen
+            results.append({"row": row.row_number, "sku": row.sku, "status": "fejl", "error": row.error})
+            # Næste række
+            continue
+        # Prøv at registrere produktet; én fejl stopper ikke resten
+        try:
+            # Send command til handleren (samme regler som ved registrering i formularen)
+            product_id = c.register.handle(row.command)
+            # Notér at produktet blev oprettet
+            results.append({"row": row.row_number, "sku": row.sku, "status": "oprettet", "product_id": product_id})
+        # Forretningsregel brudt (fx SKU findes allerede, ugyldig enhed)
+        except (DomainError, ValueError) as error:
+            # Notér fejlen
+            results.append({"row": row.row_number, "sku": row.sku, "status": "fejl", "error": str(error)})
+    # Kør outbox-relay'en efter svaret, så de nye produkter valideres og synkroniseres
+    background.add_task(c.relay.publish_pending)
+    # Opsummering og detaljer
+    return {
+        # Antal oprettede produkter
+        "created": sum(1 for r in results if r["status"] == "oprettet"),
+        # Antal rækker med fejl
+        "failed": sum(1 for r in results if r["status"] == "fejl"),
+        # Overskrifter der ikke blev genkendt
+        "ignored_columns": parsed.ignored_columns,
+        # Resultat pr. række
+        "rows": results,
+    }
+
+
+@router.get("/import/template")
+def download_import_template() -> Response:
+    """Henter en tom Excel-skabelon med de rigtige kolonner og én eksempelrække."""
+    # Send skabelonen som fil, der downloades
+    return Response(
+        # Filens indhold
+        content=build_template(),
+        # Excel-typen
+        media_type=XLSX_MEDIA_TYPE,
+        # Fortæl browseren at den skal gemmes med et filnavn
+        headers={"Content-Disposition": 'attachment; filename="pim_import_skabelon.xlsx"'},
+    )

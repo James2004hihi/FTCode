@@ -279,3 +279,16 @@ def test_samme_leverandoer_giver_samme_uuid_og_skemaets_statusnavne(client):
     assert client.get(f"/products/{first}").json()["supplier_id"] != COMPLETE["supplier_id"]
     # Valideret produkt har status VALID
     assert client.get(f"/products/{first}").json()["validation_status"] == "VALID"
+
+
+def test_deadline_dato_gaelder_til_midnat_dansk_tid():
+    """En deadline gemt som dato slutter kl. 23:59:59 dansk tid, ikke UTC."""
+    # Hent omregningerne fra repository'et
+    from datetime import date as _date, datetime as _dt, timezone as _tz
+    from app.pim.infrastructure.repository import date_to_deadline, deadline_to_date
+    # 15. december slutter 23:59:59 dansk vintertid = 22:59:59 UTC
+    assert date_to_deadline(_date(2026, 12, 15)).astimezone(_tz.utc) == _dt(2026, 12, 15, 22, 59, 59, tzinfo=_tz.utc)
+    # Kl. 23:30 UTC den 15. er allerede den 16. i Danmark
+    assert deadline_to_date(_dt(2026, 12, 15, 23, 30, tzinfo=_tz.utc)) == _date(2026, 12, 16)
+    # Om sommeren er forskellen to timer
+    assert date_to_deadline(_date(2026, 7, 1)).astimezone(_tz.utc).hour == 21
