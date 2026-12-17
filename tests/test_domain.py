@@ -18,6 +18,10 @@ from app.pim.domain.events import ProductDataChanged, ProductDataDeleted, Produc
 from app.pim.domain.product import Product, ValidationStatus
 # Domain services
 from app.pim.domain.services import SkuUniquenessService, ValidationRiskService
+# Risikomodellens byggesten
+from app.pim.domain.risk import RiskFeatures, RiskModel, SupplierHistory
+# Indlæsning af den trænede model (app/pim/infrastructure/risk_model.json)
+from app.pim.infrastructure.risk_model import load_risk_model
 # Value objects
 from app.pim.domain.value_objects import BomLine, Sku, SyncState, SyncStatus, SyncSystem
 # Tid
@@ -268,14 +272,71 @@ def test_sku_uniqueness_service():
 
 
 def test_risikoscore_er_hoejere_for_ufuldstaendige_produkter():
-    """Pladsholderen for ML-modellen giver højere risiko når data mangler."""
+    """ML-modellen giver højere risiko, når styklisten og landet mangler."""
+    # Den trænede model
+    service = ValidationRiskService(load_risk_model())
+    # Leverandør med lidt historik
+    history = SupplierHistory(product_count=10, failed_count=2)
     # Komplet produkt
     good = make_product()
-    # Validér
-    good.validate_product_data()
     # Ufuldstændigt produkt
-    bad = make_product(sku=Sku("1000002"), name=None, bom=[], customs_code=None)
-    # Validér
-    bad.validate_product_data()
+    bad = make_product(sku=Sku("1000002"), bom=[], origin_country=None)
     # Sammenlign scorer
-    assert ValidationRiskService.predict_validation_failure(bad) > ValidationRiskService.predict_validation_failure(good)
+    assert service.assess(bad, history, utcnow()).risk_score > service.assess(good, history, utcnow()).risk_score
+
+
+def test_risikoscore_stiger_med_leverandoerens_fejlrate():
+    """En leverandør med mange tidligere fejl giver højere risiko end en pålidelig leverandør."""
+    # Den trænede model
+    service = ValidationRiskService(load_risk_model())
+    # Samme produkt
+    product = make_product()
+    # Pålidelig leverandør
+    reliable = service.assess(product, SupplierHistory(product_count=20, failed_count=1), utcnow())
+    # Upålidelig leverandør
+    unreliable = service.assess(product, SupplierHistory(product_count=20, failed_count=15), utcnow())
+    # Højere risiko for den upålidelige
+    assert unreliable.risk_score > reliable.risk_score
+
+
+def test_features_for_ny_leverandoer_og_deadline():
+    """Ny leverandør har ukendt fejlrate; dage til deadline måles fra registreringen."""
+    # Den trænede model
+    service = ValidationRiskService(load_risk_model())
+    # Produkt med deadline om 30 dage (standard)
+    product = make_product()
+    # Kun 2 tidligere produkter -> ny leverandør
+    features = service.features(product, SupplierHistory(product_count=2, failed_count=2)).as_dict()
+    # Ny leverandør
+    assert features["supplier_is_new"] == 1
+    # Fejlraten bruges ikke ved kort historik (undgår at straffe nye leverandører på 1-2 produkter)
+    assert features["supplier_fail_rate"] is None
+    # Ca. 30 dage til deadline
+    assert 29 <= features["days_to_deadline"] <= 31
+    # Styklisten er der
+    assert features["stykliste_mangler"] == 0
+    # Vurderingen gemmer scoren med 4 decimaler mellem 0 og 1
+    assessment = service.assess(product, SupplierHistory(product_count=2, failed_count=2), utcnow())
+    # Gyldigt interval
+    assert 0 <= assessment.risk_score <= 1
+    # Modelversionen passer i kolonnen varchar(20)
+    assert len(assessment.model_version) <= 20
+
+
+def test_risikomodel_ukendt_land_og_manglende_vaerdier():
+    """Ukendte værdier udfyldes med medianen, og et land modellen ikke kender, giver vægten 0."""
+    # En lille håndlavet model: kun intercept og én feature
+    model = RiskModel.from_dict({
+        # Version
+        "version": "test", "threshold": 0.5, "intercept": 0.0,
+        # Én feature med median 3 og vægt 1
+        "numeric_features": [{"name": "bom_line_count", "median": 3.0, "mean": 3.0, "scale": 1.0, "coef": 1.0}],
+        # Ét land
+        "country_coefs": {"CN": 1.0},
+    })
+    # Features med ukendt land og bom = median -> log-odds 0 -> 50 %
+    features = RiskFeatures(None, None, False, 3, None, "XX")
+    # Sigmoid(0) = 0.5
+    assert model.predict(features) == 0.5
+    # Kendt land lægger vægten til
+    assert model.predict(RiskFeatures(None, None, False, 3, None, "CN")) > 0.5

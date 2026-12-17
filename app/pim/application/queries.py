@@ -18,16 +18,37 @@ from app.pim.application.ports import UnitOfWork
 from app.pim.domain.errors import ProductNotFound
 # Aggregat og status
 from app.pim.domain.product import Product, ValidationStatus
-# Domain service til risikoscore
-from app.pim.domain.services import ValidationRiskService
+# Risikovurdering og model
+from app.pim.domain.risk import RiskAssessment, RiskModel
 # Value objects
 from app.pim.domain.value_objects import SyncState, SyncSystem
 # Tæller ventende outbox-events
 from app.shared.outbox import count_pending, latest_events
 
 
-def product_to_dict(product: Product) -> dict:
-    """Laver et produkt om til en dictionary (JSON-svar)."""
+def risk_to_dict(assessment: RiskAssessment | None, model: RiskModel | None) -> dict:
+    """Den nyeste risikovurdering som JSON-felter (None-værdier hvis produktet ikke er vurderet)."""
+    # Ingen vurdering endnu
+    if assessment is None:
+        # Tomme felter
+        return {"risk_score": None, "high_risk": None, "risk_model_version": None, "risk_scored_at": None, "risk_features": None}
+    # Felterne
+    return {
+        # Scoren 0-1
+        "risk_score": assessment.risk_score,
+        # Over modellens grænse? (None hvis modellen ikke er indlæst)
+        "high_risk": model.is_high_risk(assessment.risk_score) if model else None,
+        # Hvilken modelversion der gav scoren
+        "risk_model_version": assessment.model_version,
+        # Hvornår
+        "risk_scored_at": assessment.scored_at.isoformat(),
+        # De features scoren byggede på (forklaring til koordinatoren)
+        "risk_features": assessment.features,
+    }
+
+
+def product_to_dict(product: Product, assessment: RiskAssessment | None = None, model: RiskModel | None = None) -> dict:
+    """Laver et produkt om til en dictionary (JSON-svar), inkl. nyeste risikovurdering."""
     # Byg dictionary
     return {
         # Id
@@ -66,8 +87,8 @@ def product_to_dict(product: Product) -> dict:
             # For hver status
             for s in product.sync_statuses.values()
         },
-        # Risikoscore fra ValidationRiskService
-        "risk_score": ValidationRiskService.predict_validation_failure(product),
+        # Nyeste risikovurdering fra ML-modellen (gemt i risk_assessment)
+        **risk_to_dict(assessment, model),
     }
 
 
@@ -75,18 +96,24 @@ class ProductQueries:
     """Læse-forespørgsler på produkter."""
 
     # Opretter forespørgslerne med adgang til databasen
-    def __init__(self, uow_factory: Callable[[], UnitOfWork], session_factory: sessionmaker) -> None:
+    def __init__(self, uow_factory: Callable[[], UnitOfWork], session_factory: sessionmaker, risk_model: RiskModel | None = None) -> None:
         # Gem fabrikken til transaktioner
         self._uow_factory = uow_factory
         # Gem sessionfabrikken (til outbox-optælling)
         self._session_factory = session_factory
+        # Risikomodellen (bruges kun til grænsen for "høj risiko")
+        self._risk_model = risk_model
 
     def list_products(self) -> list[dict]:
         """Alle produkter."""
         # Åbn en transaktion (kun læsning)
         with self._uow_factory() as uow:
-            # Hent og konvertér
-            return [product_to_dict(p) for p in uow.products.list_all()]
+            # Alle produkter
+            products = uow.products.list_all()
+            # Nyeste vurdering pr. produkt
+            risks = uow.risk_assessments.latest_for_products([p.product_id for p in products])
+            # Konvertér
+            return [product_to_dict(p, risks.get(p.product_id), self._risk_model) for p in products]
 
     def get_product(self, product_id: str) -> dict:
         """Ét produkt."""
@@ -98,8 +125,10 @@ class ProductQueries:
             if product is None:
                 # Kast fejl
                 raise ProductNotFound(f"Produkt '{product_id}' findes ikke")
+            # Nyeste vurdering
+            risk = uow.risk_assessments.latest_for_products([product_id]).get(product_id)
             # Konvertér
-            return product_to_dict(product)
+            return product_to_dict(product, risk, self._risk_model)
 
     def get_change_log(self, product_id: str) -> list[dict]:
         """Ændringshistorik for et produkt (use case 'View change history')."""
@@ -192,6 +221,8 @@ class ProductQueries:
         with self._uow_factory() as uow:
             # Hent alle produkter
             products = uow.products.list_all()
+            # Nyeste risikovurdering pr. produkt
+            risks = uow.risk_assessments.latest_for_products([p.product_id for p in products])
         # Tæl produkter pr. valideringsstatus
         by_status = Counter(p.validation_status.value for p in products)
         # Tæl synkroniseringsstatus pr. system
@@ -212,10 +243,16 @@ class ProductQueries:
             # Kun de fejlede
             if s.state == SyncState.FAILED
         ]
-        # Produkter med højest risiko (top 5)
+        # Produkter med højest risiko (top 5) - kun dem der er vurderet
         risky = sorted(
-            # SKU og score
-            ({"sku": str(p.sku), "risk_score": ValidationRiskService.predict_validation_failure(p)} for p in products),
+            # SKU, score og om den er over grænsen
+            (
+                {"sku": str(p.sku), "product_id": p.product_id, **risk_to_dict(risks[p.product_id], self._risk_model)}
+                # For hvert produkt
+                for p in products
+                # Kun vurderede produkter
+                if p.product_id in risks
+            ),
             # Sortér efter score
             key=lambda x: x["risk_score"],
             # Højeste først
@@ -239,6 +276,10 @@ class ProductQueries:
             "failed_syncs": failed_syncs,
             # Højeste risici
             "highest_risk": risky,
+            # Antal produkter over modellens grænse (det koordinatoren bør kigge på først)
+            "high_risk_total": sum(1 for r in risks.values() if self._risk_model and self._risk_model.is_high_risk(r.risk_score)),
+            # Hvilken model der bruges (None = ingen model indlæst)
+            "risk_model_version": self._risk_model.version if self._risk_model else None,
             # Ventende events (hvis tallet vokser, er relay'en gået i stå)
             "outbox_pending_events": pending,
             # Senest slettede produkter: hvem, hvornår og hvorfor

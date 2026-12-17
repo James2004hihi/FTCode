@@ -9,8 +9,13 @@ udskiftes uden at ændre forretningslogikken.
 # ABC og abstractmethod bruges til at lave "skabeloner", som andre klasser skal udfylde
 from abc import ABC, abstractmethod
 
+# datetime bruges til registreringstidspunkter
+from datetime import datetime
+
 # Product-aggregatet
 from app.pim.domain.product import Product
+# Risikovurdering og leverandørhistorik
+from app.pim.domain.risk import RiskAssessment, SupplierHistory
 # Systemerne vi synkroniserer til
 from app.pim.domain.value_objects import SyncSystem
 
@@ -55,12 +60,36 @@ class ProductRepository(ABC):
         # Skal udfyldes af adapteren
         ...
 
+    @abstractmethod
+    def supplier_history(self, product: Product, registered_at: datetime | None) -> SupplierHistory:
+        """Leverandørens øvrige produkter registreret FØR dette produkt, og hvor mange der fik valideringsfejl."""
+        # Skal udfyldes af adapteren
+        ...
+
+
+class RiskAssessmentRepository(ABC):
+    """Port til at gemme og hente risikovurderinger (aggregatet RiskAssessment)."""
+
+    @abstractmethod
+    def add(self, assessment: RiskAssessment) -> None:
+        """Gemmer en ny vurdering (vurderinger ændres aldrig - der kommer bare en ny)."""
+        # Skal udfyldes af adapteren
+        ...
+
+    @abstractmethod
+    def latest_for_products(self, product_ids: list[str]) -> dict[str, RiskAssessment]:
+        """Den nyeste vurdering pr. produkt (produkter uden vurdering er ikke med)."""
+        # Skal udfyldes af adapteren
+        ...
+
 
 class UnitOfWork(ABC):
     """Samler alt arbejde i én databasetransaktion: enten gemmes det hele, eller intet."""
 
     # Repository'et som handlers bruger inden for transaktionen
     products: ProductRepository
+    # Repository'et for risikovurderinger
+    risk_assessments: RiskAssessmentRepository
 
     def __enter__(self) -> "UnitOfWork":
         """Kaldes ved 'with uow:' - starter arbejdet."""

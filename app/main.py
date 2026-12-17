@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 # FastAPI og Request
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 # JSONResponse bruges til fejlsvar; FileResponse sender en fil (forsiden)
 from fastapi.responses import FileResponse, JSONResponse
 # StaticFiles serverer hjemmesidens CSS- og JavaScript-filer
@@ -138,6 +138,19 @@ def run_relay(request: Request) -> dict:
     """Kører outbox-relay'en manuelt (normalt sker det automatisk)."""
     # Kør og returnér antal sendte events
     return {"published": request.app.state.container.relay.publish_pending()}
+
+
+@app.post("/risk-assessments/rescore", tags=["Drift"])
+def rescore_risk(request: Request) -> dict:
+    """Beregner risikoscore for alle produkter igen (bruges når en ny modelversion er trænet)."""
+    # Handleren for risikovurdering
+    risk = request.app.state.container.risk
+    # Uden model kan der ikke vurderes
+    if not risk.enabled:
+        # 503: tjenesten er ikke tilgængelig
+        raise HTTPException(status_code=503, detail="Ingen risikomodel er indlæst")
+    # Vurdér alle og returnér antal
+    return {"assessed": risk.rescore_all()}
 
 
 @app.get("/supplier-collaboration/requests", tags=["Leverandøranmodninger"])

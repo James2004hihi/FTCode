@@ -1,0 +1,18 @@
+supplier_code,supplier_name,country,true_base_fail_prob,true_mean_response_days,first_date
+SUP-DHAKA-01,Dhaka Jute & Co,BD,0.6,12.9,2024-01-01
+SUP-SAIGON-01,Saigon Textiles,VN,0.45,9.4,2024-01-01
+SUP-NINGBO-02,Ningbo Kids Toys,CN,0.38,8.8,2024-01-01
+SUP-MUMBAI-01,Mumbai Brass & Gifts,IN,0.4,10.8,2024-01-01
+SUP-PORTO-01,Porto Ceramics,PT,0.38,2.5,2024-01-01
+SUP-YIWU-01,Yiwu Party Goods,CN,0.35,6.7,2024-01-01
+SUP-SHENZHEN-07,Shenzhen Bright Lights,CN,0.33,14.0,2024-01-01
+SUP-NINGBO-01,Ningbo Home & Deco,CN,0.24,5.4,2024-01-01
+SUP-HANOI-01,Hanoi Bamboo Works,VN,0.27,6.1,2024-01-01
+SUP-XIAMEN-01,Xiamen Paper Crafts,CN,0.16,3.6,2024-01-01
+SUP-ISTANBUL-01,Bosphorus Cotton,TR,0.14,2.9,2024-01-01
+SUP-POZNAN-01,Poznan Candle Factory,PL,0.06,1.1,2024-01-01
+SUP-DHAKA-02,Bengal Basket Makers,BD,0.55,11.0,2026-03-01
+SUP-JAIPUR-01,Jaipur Prints,IN,0.35,8.0,2026-05-01
+SUP-BANGKOK-01,Bangkok Gift House,TH,0.2,4.0,2026-06-15
+SUP-HCMC-01,Mekong Home Goods,VN,0.42,7.5,2026-08-01
+SUP-GUANGZHOU-01,Pearl River Plastics,CN,0.12,3.0,2026-09-01

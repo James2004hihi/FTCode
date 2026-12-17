@@ -182,9 +182,24 @@ async function loadDashboard() {
   // Højeste risiko
   $("highest-risk").innerHTML = d.highest_risk.length
     // Tabel
-    ? table(["SKU", "Risikoscore"], d.highest_risk.map((r) => [esc(r.sku), esc(r.risk_score)]))
-    // Ingen produkter
-    : `<p class="muted">Ingen produkter endnu.</p>`;
+    ? `<p class="muted">${esc(d.high_risk_total)} produkt(er) over modellens grænse · model ${esc(d.risk_model_version)}. Scoren prioriterer kun - koordinatoren beslutter.</p>` +
+      table(["SKU", "Risiko", "Vurdering"], d.highest_risk.map((r) => [esc(r.sku), esc(formatRisk(r.risk_score)), riskLabel(r.high_risk)]))
+    // Ingen vurderede produkter
+    : `<p class="muted">Ingen risikovurderinger endnu.</p>`;
+}
+
+// Viser en risikoscore (0-1) som procent, fx 0.6234 -> "62 %"
+function formatRisk(score) {
+  // Ingen score -> tankestreg
+  return score === null || score === undefined ? "–" : `${Math.round(score * 100)} %`;
+}
+
+// Tekst for om scoren er over modellens grænse (tekst, så det ikke kun vises med farve)
+function riskLabel(high) {
+  // Ukendt
+  if (high === null || high === undefined) return "–";
+  // Høj eller normal
+  return high ? "<strong>Høj risiko</strong>" : "Normal";
 }
 
 // Bygger en simpel HTML-tabel ud fra overskrifter og rækker (cellerne skal allerede være escaped)
@@ -404,7 +419,7 @@ async function openProduct(productId) {
         <dt>Toldkode</dt><dd>${esc(p.customs_code)}</dd>
         <dt>Stykliste</dt><dd>${p.bom.length ? p.bom.map((l) => esc(`${l.material}: ${l.quantity} ${l.unit}`)).join("<br>") : "–"}</dd>
         <dt>Redigeringsdeadline</dt><dd>${esc(formatTime(p.edit_deadline))}</dd>
-        <dt>Risikoscore</dt><dd>${esc(p.risk_score)}</dd>
+        <dt>Risikoscore</dt><dd>${esc(formatRisk(p.risk_score))} ${p.high_risk === null ? "" : `(${riskLabel(p.high_risk)})`}${p.risk_model_version ? ` <span class="muted">· ${esc(p.risk_model_version)}</span>` : ""}</dd>
       </dl>
       <div class="actions">
         <button class="secondary" data-action="validate">Validér igen</button>

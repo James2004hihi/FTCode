@@ -6,6 +6,7 @@ Tabellerne ligger i skemaet "pim" i PostgreSQL:
   pim.sync_status        - status pr. system (AX og Product Tool)
   pim.validation_issue   - felter der mangler ved seneste validering
   pim.change_log_entry   - ændringsloggen (hvem, hvornår, hvad, hvorfor)
+  pim.risk_assessment    - risikovurderinger fra ML-modellen
 
 Skemafilen er den egentlige kilde til strukturen (den køres første gang programmet starter).
 Disse klasser bruges til at læse og skrive rækkerne. I test-databasen (SQLite) oprettes tabellerne
@@ -13,7 +14,9 @@ direkte ud fra disse klasser.
 """
 
 # Kolonnetyper og fremmednøgler fra SQLAlchemy
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import JSON, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+# JSONB er den rigtige JSON-type i PostgreSQL (i SQLite bruges almindelig JSON)
+from sqlalchemy.dialects.postgresql import JSONB
 # Mapped og mapped_column beskriver kolonnerne
 from sqlalchemy.orm import Mapped, mapped_column
 # Fælles basisklasse for tabeller, samt skemanavnet og UUID-kolonnetypen (defineret i database.py)
@@ -133,3 +136,26 @@ class ChangeLogEntryRow(Base):
     new_value: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Årsag
     reason: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class RiskAssessmentRow(Base):
+    """Tabellen pim.risk_assessment: én række pr. risikovurdering (aggregatet RiskAssessment)."""
+
+    # Tabellens navn
+    __tablename__ = "risk_assessment"
+    # Tabellen ligger i skemaet pim
+    __table_args__ = {"schema": PIM_SCHEMA}
+
+    # Vurderingens id
+    assessment_id: Mapped[str] = mapped_column(UUID_COLUMN, primary_key=True)
+    # Produktet (ON DELETE RESTRICT i skemaet: vurderingerne slettes derfor eksplicit, når produktet slettes)
+    product_id: Mapped[str] = mapped_column(UUID_COLUMN, ForeignKey(f"{PIM_SCHEMA}.product.product_id", ondelete="RESTRICT"), nullable=False, index=True)
+    # Scoren 0-1 med 4 decimaler; asdecimal=False giver en almindelig float tilbage
+    risk_score: Mapped[float] = mapped_column(Numeric(5, 4, asdecimal=False), nullable=False)
+    # Modelversion, fx "logreg-2026-12-16"
+    model_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    # De features scoren blev beregnet ud fra
+    features: Mapped[dict] = mapped_column(JSONB().with_variant(JSON(), "sqlite"), nullable=False)
+    # Hvornår vurderingen blev lavet
+    scored_at: Mapped[object] = mapped_column(DateTime(timezone=True), nullable=False)
+

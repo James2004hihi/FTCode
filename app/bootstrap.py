@@ -19,6 +19,7 @@ from sqlalchemy.orm import sessionmaker
 from app.legacy_simulators.systems import AxErpSimulator, ProductToolSimulator
 # Handlers
 from app.pim.application.handlers import (
+    AssessValidationRiskHandler,
     ChangeProductDataHandler,
     DeleteProductDataHandler,
     RegisterProductDataHandler,
@@ -27,6 +28,10 @@ from app.pim.application.handlers import (
 )
 # Læse-forespørgsler
 from app.pim.application.queries import ProductQueries
+# Domain service der bruger risikomodellen
+from app.pim.domain.services import ValidationRiskService
+# Indlæsning af den trænede risikomodel
+from app.pim.infrastructure.risk_model import load_risk_model
 # Anti-corruption layer-adaptere
 from app.pim.infrastructure.legacy_adapters import AxAdapter, ProductToolAdapter
 # Database-adapteren (UnitOfWork)
@@ -59,6 +64,8 @@ class Container:
     delete: DeleteProductDataHandler
     # Handler: synkronisér
     sync: SyncProductDataHandler
+    # Handler: risikovurdering (ML)
+    risk: AssessValidationRiskHandler
     # Læse-forespørgsler
     queries: ProductQueries
     # Outbox-relay
@@ -69,6 +76,7 @@ def build_container(
     database_url: str | None = None,
     product_tool_failure_rate: float | None = None,
     product_tool_latency: float | None = None,
+    risk_model_path: str | None = None,
 ) -> Container:
     """Bygger hele applikationen. Parametre kan overskrive miljøvariabler (bruges i tests)."""
     # Database-adresse: parameter, ellers miljøvariabel/standard
@@ -105,6 +113,11 @@ def build_container(
     # Synkronisering med de to adaptere (anti-corruption layer)
     sync = SyncProductDataHandler(uow_factory, [AxAdapter(ax), ProductToolAdapter(product_tool)])
 
+    # Indlæs den trænede risikomodel (None hvis filen mangler - så kører appen uden risikoscore)
+    risk_model = load_risk_model(risk_model_path)
+    # Risikovurdering med modellen
+    risk = AssessValidationRiskHandler(uow_factory, ValidationRiskService(risk_model) if risk_model else None)
+
     # Opret event-bussen
     bus = EventBus()
     # Policy: når et produkt registreres -> validér automatisk
@@ -117,6 +130,10 @@ def build_container(
     bus.subscribe("SyncFailed", sync.on_sync_failed)
     # Policy: når et produkt slettes -> fjern det også fra AX og Product Tool
     bus.subscribe("ProductDataDeleted", sync.on_deleted)
+    # Policy: når et produkt er valideret (med eller uden fejl) -> beregn risikoscore
+    bus.subscribe("ProductDataValidated", risk.on_event)
+    # Samme ved valideringsfejl
+    bus.subscribe("ValidationFailed", risk.on_event)
 
     # Returnér den samlede container
     return Container(
@@ -138,8 +155,10 @@ def build_container(
         delete=delete,
         # Synkronisering
         sync=sync,
-        # Forespørgsler
-        queries=ProductQueries(uow_factory, session_factory),
+        # Risikovurdering
+        risk=risk,
+        # Forespørgsler (med modellen, så de kan markere "høj risiko")
+        queries=ProductQueries(uow_factory, session_factory, risk_model),
         # Relay der sender outbox-events ud på bussen
         relay=OutboxRelay(session_factory, bus),
     )

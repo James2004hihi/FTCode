@@ -92,7 +92,9 @@ def create_db_engine(database_url: str) -> Engine:
         # None betyder: forbered aldrig forespørgsler på serveren
         connect_args["prepare_threshold"] = None
     # Opret selve forbindelsen
-    engine = create_engine(database_url, connect_args=connect_args)
+    # pool_pre_ping tester forbindelsen før brug: Neon lukker forbindelser, der har ligget ubrugt hen,
+    # og uden testen fejler første forespørgsel bagefter med "SSL connection has been closed"
+    engine = create_engine(database_url, connect_args=connect_args, pool_pre_ping=True)
     # SQLite kender ikke skemaer. Derfor fjernes skemanavnet "pim" når der bruges SQLite (fx i tests)
     if database_url.startswith("sqlite"):
         # Erstat skemaet med "intet skema"

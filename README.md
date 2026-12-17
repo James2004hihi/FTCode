@@ -82,6 +82,8 @@ direkte (knappen "Try it out").
           │                              (fejler det, prøver programmet igen)
           │
           └── Noget mangler ───────► 3. Der laves en leverandøranmodning om de manglende oplysninger
+
+ Uanset udfaldet: 4. ML-modellen beregner en risikoscore (se "Risikoscore" nedenfor)
 ```
 
 Trin 2 og 3 sker af sig selv lige efter trin 1. Det tager under et sekund.
@@ -190,7 +192,7 @@ Tabellerne ligger i skemaet **`pim`**. Strukturen er beskrevet i filen
 | `sync_status` | Om produktet er sendt til AX og Product Tool, hvor mange forsøg der har været, og sidste fejl |
 | `change_log_entry` | Ændringsloggen: hvem rettede hvad, hvornår og hvorfor |
 | `outbox_event` | "Udbakken" med alle beskeder (events), også dem om slettede produkter |
-| `risk_assessment` | Gemmer risikoscorer. Endnu ikke i brug af programmet |
+| `risk_assessment` | Risikoscorer fra ML-modellen: score, modelversion og de værdier scoren byggede på |
 
 **Leverandører:** Leverandøren gemmes som et UUID (et lange ID), ikke som et navn som `SUP-NINGBO-01`. Det
 samme leverandørnavn giver altid det samme UUID. Navnet kan ikke læses tilbage fra databasen.
@@ -205,6 +207,29 @@ programmer komme til at behandle de samme beskeder på samme tid. Neon sætter d
 5 minutter uden brug, så det første klik derefter kan tage et par sekunder.
 
 ---
+
+## Risikoscore (machine learning)
+
+Hvert produkt får en **risikoscore** mellem 0 % og 100 %: sandsynligheden for, at produktet får
+valideringsfejl. Scoren beregnes af en **logistisk regression**, valgt fordi den er nem at forklare.
+Den bruger:
+
+- leverandørens tidligere fejlrate (kun hvis leverandøren har mindst 5 tidligere produkter)
+- om leverandøren er ny
+- leverandørens svartid (registreres ikke i PIM endnu, så her bruges et gennemsnit)
+- oprindelsesland
+- antal linjer i styklisten, og om styklisten mangler
+- antal dage fra registrering til redigeringsdeadline
+
+Produkter over modellens grænse markeres som **Høj risiko** på dashboardet. Scoren **prioriterer kun**:
+det er koordinatoren, der beslutter, hvad der skal ske. Hver score gemmes i tabellen `risk_assessment`
+sammen med modelversionen og de værdier, den blev beregnet ud fra, så den altid kan forklares bagefter.
+
+Modellen trænes i et separat projekt i mappen [ml/](ml/README.md). Der findes ingen rigtige historiske
+data, så projektet genererer syntetiske data. Træningen gemmer modellen som
+[app/pim/infrastructure/risk_model.json](app/pim/infrastructure/risk_model.json), som programmet læser
+ved opstart. Når en ny model er trænet, genstartes programmet, og alle produkter vurderes igen med
+`POST /risk-assessments/rescore`. Mangler modelfilen, kører programmet videre uden risikoscore.
 
 ## Hvor ligger hvad i koden?
 
@@ -224,6 +249,7 @@ FTCode/
 │   │   │   ├── entities.py         En linje i ændringsloggen
 │   │   │   ├── events.py           Beskederne (fx "Produktet er registreret")
 │   │   │   ├── services.py         Tjek af unik SKU og beregning af risikoscore
+│   │   │   ├── risk.py             Risikomodellen (logistisk regression) og risikovurderingen
 │   │   │   └── errors.py           Fejltyper (fx "SKU findes allerede")
 │   │   ├── application/          STYRINGEN: udfører en handling trin for trin
 │   │   │   ├── commands.py         Beskrivelse af handlingerne (registrér, ret, slet)
@@ -234,6 +260,8 @@ FTCode/
 │   │   │   ├── orm.py              Hvordan tabellerne i databasen ser ud
 │   │   │   ├── repository.py       Gemmer, henter og sletter produkter i databasen
 │   │   │   ├── excel_import.py     Læser Excel-filer og fordeler kolonnerne på produktets felter
+│   │   │   ├── risk_model.py       Indlæser den trænede model
+│   │   │   ├── risk_model.json     Den trænede model (lavet af ml/train.py)
 │   │   │   └── legacy_adapters.py  Oversætter til AX's og Product Tools egne feltnavne
 │   │   └── api.py                Adresserne hjemmesiden kalder (fx "registrér produkt")
 │   │
@@ -250,6 +278,7 @@ FTCode/
 │
 ├── db/pim_schema.sql             Databasens struktur (skemaet pim)
 ├── data/eksempel_produkter.xlsx  45 eksempelprodukter, kan indlæses under "Indlæs fra Excel"
+├── ml/                           Træning af risikomodellen (eget projekt, se ml/README.md)
 ├── tests/                        Automatiske tests, der tjekker at programmet virker
 ├── Dockerfile                    Opskriften på programmets "container"
 ├── docker-compose.yml            Hvordan Docker starter programmet
@@ -287,7 +316,7 @@ Programmet oversætter selv:
 
 ## Tests
 
-Programmet har 36 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
+Programmet har 43 automatiske tests. De tjekker reglerne og hele forløbet fra registrering til AX og
 Product Tool, inklusiv rettelser, sletninger, import fra Excel og hvad der sker, når Product Tool er nede.
 
 Testene bruger deres egen midlertidige database, så de rører aldrig de rigtige data. Kør dem sådan:
@@ -309,6 +338,7 @@ pytest -v
 | `PRODUCT_TOOL_FAILURE_RATE` | Hvor ofte det simulerede Product Tool fejler (0 = aldrig, 1 = altid) | 0,2 i Docker |
 | `PRODUCT_TOOL_LATENCY_SECONDS` | Hvor langsomt det simulerede Product Tool svarer | 0,3 sekunder i Docker |
 | `API_PORT` | Hvilken port hjemmesiden bruger | 8000 |
+| `RISK_MODEL_PATH` | Hvor modelfilen ligger | `app/pim/infrastructure/risk_model.json` |
 
 Er port 8000 optaget på din computer, så start med `API_PORT=8100 docker compose up -d --build` og åbn
 http://localhost:8100.
@@ -320,4 +350,40 @@ http://localhost:8100.
 - **Login:** Brugernavnet skrives i feltet øverst på siden. Der er ingen adgangskode.
 - **Rigtige AX og Product Tool:** Programmet bruger simulerede udgaver, som tømmes ved genstart.
 - **E-mails til leverandører:** Anmodningerne oprettes, men der sendes ingen e-mails.
-- **Risikoscore:** Beregnes ud fra simple regler (fx hvor mange felter der mangler).
+- **Rigtige træningsdata:** Risikomodellen er trænet på syntetiske data. Med rigtige data skal den trænes igen.
+- **Leverandørers svartid:** Registreres ikke endnu, så modellen bruger et gennemsnit.
+
+---
+
+## Brug af AI i udviklingen
+
+Koden er lavet med et **agentic coding setup**: AI-agenten **Claude Code** (Anthropic, model Claude Opus)
+kørt som udvidelse i VS Code. Agenten kan læse og skrive filer i projektet, køre kommandoer (fx tests og
+Docker) og arbejde mod databasen på Neon. Den arbejder ud fra vores beskeder og arbejder i trin, som vi
+følger med i og godkender undervejs.
+
+**Hvem har lavet hvad**
+
+| Del | Mennesker (gruppe 3) | AI-agent (Claude Code) |
+|-----|----------------------|------------------------|
+| Krav, domænemodel, events og arkitektur | Udarbejdet i rapporten | Har fulgt designet i koden |
+| Databaseskema ([db/pim_schema.sql](db/pim_schema.sql)) | Skrevet af gruppen | Tilføjet to kolonner til `sync_status` (`failed_attempts`, `last_error`) |
+| Programkode, kommentarer og tests | Beskrevet hvad der skulle laves, gennemgået og afprøvet resultatet | Skrevet koden ud fra vores beskrivelser |
+| Excel-import | Bestilt funktionen | Implementeret den |
+| Flytning af data til Neon | Godkendt hvert skridt, fx sletning af de gamle tabeller | Udført flytningen og kontrolleret antallet af rækker |
+| ML-projektet ([ml/](ml/README.md)) | Specificeret modellen i rapporten (afsnit 6.3) | Genereret syntetiske data, trænet og evalueret modellen og koblet den på PIM |
+| README og ML-rapport | Gennemgået | Skrevet udkast |
+| Commits og push til GitHub | Udført af gruppen | Ingen |
+
+**Commits og branches:** Alt er lavet på branchen `main`. Commits frem til og med "Rettelser" er
+committet af gruppen og angiver ikke, hvilke dele AI-agenten har skrevet. Fra og med næste commit markeres
+kode skrevet med AI-agenten med linjen `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` i
+commit-beskeden, så det fremgår af historikken.
+
+**Ansvar:** Gruppen står inde for alt indhold, også det der er lavet med hjælp fra AI. Vi har gennemgået
+koden, kørt de automatiske tests og afprøvet programmet, og vi kan forklare, hvordan koden realiserer
+designet i rapporten.
+
+**AI som en del af løsningen:** Risikomodellen (logistisk regression) er en del af selve løsningen og
+den faglige besvarelse. Den er beskrevet i rapporten og i [ml/README.md](ml/README.md), ikke i
+AI-deklarationen.

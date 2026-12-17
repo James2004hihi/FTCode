@@ -18,8 +18,10 @@ from app.pim.application.ports import LegacySystemError, LegacySystemPort, UnitO
 from app.pim.domain.errors import DuplicateSku, ProductNotFound, ProductNotValidated
 # Aggregatet
 from app.pim.domain.product import Product
-# Domain service for unikke SKU'er
-from app.pim.domain.services import SkuUniquenessService
+# Risikovurderingen
+from app.pim.domain.risk import RiskAssessment
+# Domain services: unikke SKU'er og risikovurdering
+from app.pim.domain.services import SkuUniquenessService, ValidationRiskService
 # Value objects
 from app.pim.domain.value_objects import BomLine, Sku, SyncSystem
 # Hjælpefunktion til UTC-tid
@@ -311,3 +313,74 @@ class SyncProductDataHandler:
         except ProductNotFound:
             # Skriv det i loggen og stop
             logger.info("Springer synkronisering af %s over - produktet er slettet", product_id)
+
+
+class AssessValidationRiskHandler:
+    """Beregner og gemmer en risikovurdering, hver gang et produkt er blevet valideret.
+
+    Lytter på ProductDataValidated og ValidationFailed. Vurderingen er kun en prioritering
+    til koordinatoren - den ændrer ikke produktet og stopper ikke synkroniseringen.
+    """
+
+    def __init__(self, uow_factory: UnitOfWorkFactory, service: ValidationRiskService | None) -> None:
+        """Gemmer fabrikken og servicen (None = ingen model indlæst)."""
+        # Fabrik til transaktioner
+        self._uow_factory = uow_factory
+        # Risikoservicen med den trænede model
+        self._service = service
+
+    @property
+    def enabled(self) -> bool:
+        """True hvis der er en model at vurdere med."""
+        # Der er en service
+        return self._service is not None
+
+    def handle(self, product_id: str) -> RiskAssessment | None:
+        """Vurderer ét produkt og gemmer vurderingen. Returnerer None, hvis der ingen model er."""
+        # Uden model gøres intet
+        if self._service is None:
+            # Ingen vurdering
+            return None
+        # Åbn en transaktion
+        with self._uow_factory() as uow:
+            # Hent produktet
+            product = _load(uow, product_id)
+            # Leverandørens historik før produktet blev registreret
+            history = uow.products.supplier_history(product, self._service.registered_at(product))
+            # Beregn vurderingen
+            assessment = self._service.assess(product, history, utcnow())
+            # Gem den
+            uow.risk_assessments.add(assessment)
+            # Gem permanent
+            uow.commit()
+        # Returnér vurderingen
+        return assessment
+
+    def on_event(self, event_id: str, payload: dict) -> None:
+        """Policy: et produkt er valideret (med eller uden fejl) -> vurdér risikoen."""
+        # Prøv at vurdere
+        try:
+            # Vurdér produktet
+            self.handle(payload["product_id"])
+        # Produktet er slettet i mellemtiden
+        except ProductNotFound:
+            # Intet at vurdere
+            logger.info("Springer risikovurdering af %s over - produktet er slettet", payload["product_id"])
+
+    def rescore_all(self) -> int:
+        """Vurderer alle produkter igen (fx når en ny modelversion er trænet). Returnerer antal vurderinger."""
+        # Uden model gøres intet
+        if self._service is None:
+            # Ingen vurderinger
+            return 0
+        # Hent alle produkt-id'er
+        with self._uow_factory() as uow:
+            # Id'erne
+            product_ids = [p.product_id for p in uow.products.list_all()]
+        # Vurdér hvert produkt i sin egen transaktion
+        for product_id in product_ids:
+            # Vurdér
+            self.handle(product_id)
+        # Antal
+        return len(product_ids)
+

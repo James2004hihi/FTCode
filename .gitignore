@@ -13,3 +13,5 @@ __pycache__/
 .DS_Store
 # Ekstra virtuelle miljøer (fx .venv-1)
 .venv-*/
+# Zip-filer (fx pakkede kopier af mapper) skal ikke på GitHub
+*.zip

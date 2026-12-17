@@ -18,20 +18,29 @@ from zoneinfo import ZoneInfo
 import uuid
 
 # select og delete bruges til forespørgsler
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 # Session er en database-session; sessionmaker laver sessioner
 from sqlalchemy.orm import Session, sessionmaker
 
 # Porte som denne fil implementerer
-from app.pim.application.ports import ProductRepository, UnitOfWork
+from app.pim.application.ports import ProductRepository, RiskAssessmentRepository, UnitOfWork
 # Domæneklasser
 from app.pim.domain.entities import ChangeLogEntry
 from app.pim.domain.product import Product, ValidationStatus
+# Risikovurdering og leverandørhistorik
+from app.pim.domain.risk import RiskAssessment, SupplierHistory
 from app.pim.domain.value_objects import BomLine, Sku, SyncState, SyncStatus, SyncSystem
 # Tabelklasser
-from app.pim.infrastructure.orm import BomLineRow, ChangeLogEntryRow, ProductRow, SyncStatusRow, ValidationIssueRow
+from app.pim.infrastructure.orm import (
+    BomLineRow,
+    ChangeLogEntryRow,
+    ProductRow,
+    RiskAssessmentRow,
+    SyncStatusRow,
+    ValidationIssueRow,
+)
 # Funktion der lægger events i outboxen
-from app.shared.outbox import add_events_to_outbox
+from app.shared.outbox import OutboxEventRow, add_events_to_outbox
 # Hjælpefunktion til tidszoner
 from app.shared.clock import as_utc
 
@@ -173,8 +182,9 @@ class SqlProductRepository(ProductRepository):
         """Sletter produktet og gemmer dets events (ProductDataDeleted) i outboxen - i samme transaktion."""
         # Produktets id
         pid = product.product_id
-        # Slet de tilhørende rækker først (så fremmednøglerne ikke driller)
-        for model in (BomLineRow, SyncStatusRow, ValidationIssueRow, ChangeLogEntryRow):
+        # Slet de tilhørende rækker først (så fremmednøglerne ikke driller).
+        # risk_assessment har ON DELETE RESTRICT, så produktets vurderinger skal slettes eksplicit her.
+        for model in (BomLineRow, SyncStatusRow, ValidationIssueRow, ChangeLogEntryRow, RiskAssessmentRow):
             # DELETE FROM <tabel> WHERE product_id = :id
             self._session.execute(delete(model).where(model.product_id == pid))
         # Slet selve produktet
@@ -206,6 +216,57 @@ class SqlProductRepository(ProductRepository):
         children = self._load_children([r.product_id for r in rows])
         # Oversæt hver række
         return [self._to_domain(r, children) for r in rows]
+
+    def supplier_history(self, product: Product, registered_at: datetime | None) -> SupplierHistory:
+        """Leverandørens andre produkter registreret før dette, og hvor mange der har fået en valideringsfejl.
+
+        "Fik en valideringsfejl" = der findes et ValidationFailed-event i outboxen for produktet.
+        Kun produkter registreret FØR dette produkt tæller (ligesom i træningen), så en ny vurdering
+        ikke bruger viden fra fremtiden. Produkter uden registreringspost regnes som ældre.
+        """
+        # Registreringstidspunkt pr. produkt (ændringslogens "*"-post)
+        registered = (
+            # SELECT product_id, MIN(changed_at) FROM change_log_entry WHERE changed_field = '*' GROUP BY product_id
+            select(ChangeLogEntryRow.product_id, func.min(ChangeLogEntryRow.changed_at).label("at"))
+            # Kun registreringsposter
+            .where(ChangeLogEntryRow.changed_field == "*")
+            # Én pr. produkt
+            .group_by(ChangeLogEntryRow.product_id)
+            # Bruges som deltabel
+            .subquery()
+        )
+        # Leverandørens andre produkter
+        query = (
+            # Produktets id
+            select(ProductRow.product_id)
+            # Koblet til registreringstidspunktet (kan mangle)
+            .outerjoin(registered, registered.c.product_id == ProductRow.product_id)
+            # Samme leverandør (leverandørkoden gemmes som UUID)
+            .where(ProductRow.supplier_id == supplier_to_uuid(product.supplier_id))
+            # Ikke produktet selv
+            .where(ProductRow.product_id != product.product_id)
+        )
+        # Kendes registreringstidspunktet, tælles kun produkter registreret før
+        if registered_at is not None:
+            # Uden registreringspost, eller registreret tidligere
+            query = query.where((registered.c.at.is_(None)) | (registered.c.at < registered_at))
+        # Id'erne
+        others = list(self._session.scalars(query).all())
+        # Ingen andre produkter -> tom historik
+        if not others:
+            # Ny leverandør uden historik
+            return SupplierHistory(product_count=0, failed_count=0)
+        # Antal af dem med mindst ét ValidationFailed-event
+        failed = self._session.scalar(
+            # SELECT COUNT(DISTINCT aggregate_id) FROM outbox_event WHERE ...
+            select(func.count(func.distinct(OutboxEventRow.aggregate_id)))
+            # Kun valideringsfejl
+            .where(OutboxEventRow.event_type == "ValidationFailed")
+            # Kun leverandørens andre produkter
+            .where(OutboxEventRow.aggregate_id.in_(others))
+        )
+        # Svartider registreres ikke i PIM endnu, så de er ukendte
+        return SupplierHistory(product_count=len(others), failed_count=int(failed or 0))
 
     def _load_children(self, product_ids: list[str]) -> dict:
         """Henter styklister, status, manglende felter og ændringslog for de angivne produkter."""
@@ -304,6 +365,68 @@ class SqlProductRepository(ProductRepository):
         )
 
 
+class SqlRiskAssessmentRepository(RiskAssessmentRepository):
+    """Gemmer og henter risikovurderinger i tabellen pim.risk_assessment."""
+
+    def __init__(self, session: Session) -> None:
+        """Gemmer sessionen."""
+        # Sessionen deles med resten af transaktionen
+        self._session = session
+
+    def add(self, assessment: RiskAssessment) -> None:
+        """Gemmer en ny vurdering."""
+        # INSERT INTO risk_assessment ...
+        self._session.add(
+            RiskAssessmentRow(
+                # Id
+                assessment_id=assessment.assessment_id,
+                # Produkt
+                product_id=assessment.product_id,
+                # Score
+                risk_score=assessment.risk_score,
+                # Version
+                model_version=assessment.model_version,
+                # Features
+                features=assessment.features,
+                # Tidspunkt
+                scored_at=assessment.scored_at,
+            )
+        )
+
+    def latest_for_products(self, product_ids: list[str]) -> dict[str, RiskAssessment]:
+        """Den nyeste vurdering pr. produkt."""
+        # Ingen produkter -> intet at hente
+        if not product_ids:
+            # Tom ordbog
+            return {}
+        # Alle vurderinger for produkterne, ældste først (så den nyeste overskriver de ældre nedenfor)
+        rows = self._session.scalars(
+            # SELECT * FROM risk_assessment WHERE product_id IN (...) ORDER BY scored_at
+            select(RiskAssessmentRow).where(RiskAssessmentRow.product_id.in_(product_ids)).order_by(RiskAssessmentRow.scored_at)
+        ).all()
+        # Resultatet
+        latest: dict[str, RiskAssessment] = {}
+        # For hver række
+        for r in rows:
+            # Oversæt til domæneobjekt; senere rækker overskriver tidligere
+            latest[r.product_id] = RiskAssessment(
+                # Produkt
+                product_id=r.product_id,
+                # Score
+                risk_score=float(r.risk_score),
+                # Version
+                model_version=r.model_version,
+                # Features
+                features=r.features,
+                # Tidspunkt (SQLite gemmer uden tidszone, så det rettes til UTC)
+                scored_at=as_utc(r.scored_at),
+                # Id
+                assessment_id=r.assessment_id,
+            )
+        # Returnér
+        return latest
+
+
 class SqlUnitOfWork(UnitOfWork):
     """Én databasetransaktion. Produkt og outbox-events gemmes sammen ved commit()."""
 
@@ -318,6 +441,8 @@ class SqlUnitOfWork(UnitOfWork):
         self.session: Session = self._session_factory()
         # Repository der deler sessionen
         self.products = SqlProductRepository(self.session)
+        # Repository for risikovurderinger (samme session = samme transaktion)
+        self.risk_assessments = SqlRiskAssessmentRepository(self.session)
         # Returnér sig selv
         return self
 

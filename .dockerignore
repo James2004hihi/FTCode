@@ -8,3 +8,5 @@ __pycache__/
 .env
 .env.local
 .neon
+# ML-projektet (træning, data og dets eget venv) skal ikke med i imaget - kun den eksporterede risk_model.json
+ml/

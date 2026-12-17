@@ -292,3 +292,70 @@ def test_deadline_dato_gaelder_til_midnat_dansk_tid():
     assert deadline_to_date(_dt(2026, 12, 15, 23, 30, tzinfo=_tz.utc)) == _date(2026, 12, 16)
     # Om sommeren er forskellen to timer
     assert date_to_deadline(_date(2026, 7, 1)).astimezone(_tz.utc).hour == 21
+
+
+def test_risikovurdering_gemmes_efter_validering(client):
+    """Efter validering beregner ML-modellen en risikoscore, som gemmes og vises."""
+    # Registrér et komplet produkt
+    good_id = client.post("/products", json=COMPLETE).json()["product_id"]
+    # Og et produkt uden stykliste og land
+    bad_id = client.post("/products", json={**COMPLETE, "sku": "1000002", "bom": [], "origin_country": None}).json()["product_id"]
+    # Hent produkterne
+    good, bad = client.get(f"/products/{good_id}").json(), client.get(f"/products/{bad_id}").json()
+    # Begge er vurderet
+    assert good["risk_score"] is not None and bad["risk_score"] is not None
+    # Det ufuldstændige produkt har højere risiko
+    assert bad["risk_score"] > good["risk_score"]
+    # Modelversion og features er gemt, så scoren kan forklares
+    assert bad["risk_model_version"].startswith("logreg-")
+    # Styklisten mangler i features
+    assert bad["risk_features"]["stykliste_mangler"] == 1
+    # Dashboardet viser højeste risiko først
+    assert client.get("/dashboard").json()["highest_risk"][0]["sku"] == "1000002"
+
+
+def test_leverandoerhistorik_bruges_i_risikoscoren(client):
+    """Leverandørens tidligere valideringsfejl tæller med, når den har nok historik."""
+    # Fem produkter fra samme leverandør, alle uden toldkode (giver ValidationFailed)
+    for i in range(5):
+        # Registrér
+        client.post("/products", json={**COMPLETE, "sku": f"100001{i}", "customs_code": None})
+    # Det sjette produkt fra leverandøren
+    product_id = client.post("/products", json={**COMPLETE, "sku": "1000020"}).json()["product_id"]
+    # Features for vurderingen
+    features = client.get(f"/products/{product_id}").json()["risk_features"]
+    # Leverandøren er ikke længere ny
+    assert features["supplier_is_new"] == 0
+    # Alle fem tidligere produkter fejlede
+    assert features["supplier_fail_rate"] == 1.0
+
+
+def test_rescore_og_sletning_med_vurderinger(client):
+    """Rescore laver nye vurderinger, og et produkt med vurderinger kan stadig slettes."""
+    # Registrér
+    product_id = client.post("/products", json=COMPLETE).json()["product_id"]
+    # Vurdér alle igen
+    assert client.post("/risk-assessments/rescore").json() == {"assessed": 1}
+    # Slet produktet (risk_assessment har ON DELETE RESTRICT, så vurderingerne skal slettes først)
+    assert _delete(client, product_id).status_code == 200
+
+
+def test_appen_virker_uden_risikomodel(tmp_path, monkeypatch):
+    """Mangler modelfilen, kører PIM videre uden risikoscore."""
+    # Frisk database
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test.db'}")
+    # Peg på en fil der ikke findes
+    monkeypatch.setenv("RISK_MODEL_PATH", str(tmp_path / "findes_ikke.json"))
+    # Start appen
+    with TestClient(app) as test_client:
+        # Registrér
+        product_id = test_client.post("/products", json=COMPLETE).json()["product_id"]
+        # Produktet er valideret, men har ingen score
+        product = test_client.get(f"/products/{product_id}").json()
+        # Valideret
+        assert product["validation_status"] == "VALID"
+        # Ingen score
+        assert product["risk_score"] is None
+        # Rescore giver 503
+        assert test_client.post("/risk-assessments/rescore").status_code == 503
+

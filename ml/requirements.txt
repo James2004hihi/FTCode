@@ -1,0 +1,9 @@
+# Pakker til ML-projektet (kun til træning - PIM-appen har ikke brug for dem)
+# scikit-learn: logistisk regression og evalueringsmål
+scikit-learn>=1.6
+# pandas: indlæsning og behandling af data
+pandas>=2.2
+# numpy: regning med tal-tabeller
+numpy>=2.0
+# matplotlib: figurer til rapporten
+matplotlib>=3.9
